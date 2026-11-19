@@ -21,7 +21,6 @@ jobs:
             --distribution bookworm \
             --architecture amd64 \
             --binary-images iso-hybrid \
-            --image-name "DiveOS" \
             --bootappend-live "boot=live components hostname=diveos username=user" \
             --archive-areas "main contrib non-free-firmware"
 
@@ -32,6 +31,7 @@ jobs:
         run: |
           cd diveos-build
           sudo lb build
+          mv live-image-amd64.hybrid.iso DiveOS-amd64.hybrid.iso
 
       - name: Upload DiveOS ISO Artifact
         uses: actions/upload-artifact@v4
