@@ -16,19 +16,617 @@ jobs:
           apt-get update
           apt-get install -y live-build
 
-      - name: Configure DiveOS
+      - name: Configure DiveOS 3.1 Liquid Glass + File Manager Edition
         run: |
           mkdir -p /diveos-build
           cd /diveos-build
           lb config \
             --distribution bookworm \
             --architecture amd64 \
+            --architectures amd64 \
             --binary-images iso-hybrid \
+            --iso-application "DiveOS" \
+            --iso-volume "DiveOS" \
             --bootappend-live "boot=live components hostname=diveos username=user" \
             --archive-areas "main contrib non-free-firmware"
 
+          # 1. Core packages
           mkdir -p config/package-lists
-          printf "xorg\nopenbox\nobconf\nlxterminal\nlightdm\nfirefox-esr\nnetwork-manager\n" > config/package-lists/diveos.list.chroot
+          cat <<EOF > config/package-lists/diveos.list.chroot
+          xorg
+          openbox
+          obconf
+          tint2
+          feh
+          picom
+          imagemagick
+          lxterminal
+          pcmanfm
+          lightdm
+          firefox-esr
+          network-manager
+          neofetch
+          python3
+          python3-tk
+          libfuse2
+          mesa-utils
+          fonts-jetbrains-mono
+          papirus-icon-theme
+          wine
+          wine64
+          winetricks
+          cabextract
+          unzip
+          EOF
+
+          # 2. Enable 32-bit (i386) multiarch for 32-bit Windows .exe compatibility
+          mkdir -p config/hooks/normal
+          cat <<'EOF' > config/hooks/normal/0100-enable-wine32.hook.chroot
+          #!/bin/sh
+          dpkg --add-architecture i386
+          apt-get update
+          apt-get install -y --no-install-recommends wine32
+          EOF
+          chmod +x config/hooks/normal/0100-enable-wine32.hook.chroot
+
+          # 3. Override OS Identity to DiveOS 3.1
+          mkdir -p config/includes.chroot/etc
+          cat <<EOF > config/includes.chroot/etc/os-release
+          PRETTY_NAME="DiveOS 3.1"
+          NAME="DiveOS"
+          VERSION_ID="3.1"
+          VERSION="3.1"
+          ID=diveos
+          ID_LIKE=debian
+          EOF
+          echo "DiveOS 3.1 \n \l" > config/includes.chroot/etc/issue
+          echo "DiveOS 3.1" > config/includes.chroot/etc/issue.net
+
+          # 4. Boot Menu Branding
+          mkdir -p config/includes.binary/isolinux
+          cat <<EOF > config/includes.binary/isolinux/menu.cfg
+          menu hshift 0
+          menu width 82
+          menu title DiveOS 3.1 // LIQUID GLASS ARCHITECTURE
+          include stdmenu.cfg
+          include live.cfg
+          menu clear
+          EOF
+
+          # 5. Auto-login into DiveOS desktop
+          mkdir -p config/includes.chroot/etc/lightdm/lightdm.conf.d
+          cat <<EOF > config/includes.chroot/etc/lightdm/lightdm.conf.d/50-autologin.conf
+          [Seat:*]
+          autologin-user=user
+          autologin-user-timeout=0
+          user-session=openbox
+          EOF
+
+          # 6. Build custom "DiveOS Control Center" (Settings App with Liquid Glass Toggle)
+          mkdir -p config/includes.chroot/usr/local/bin
+          cat <<'EOF' > config/includes.chroot/usr/local/bin/diveos-settings
+          #!/usr/bin/env python3
+          import os
+          import subprocess
+          import tkinter as tk
+
+          HOME = os.path.expanduser("~")
+          STATE_FILE = os.path.join(HOME, ".diveos_glass_state")
+          PICOM_CONF = os.path.join(HOME, ".config", "picom.conf")
+          TINT2_DIR = os.path.join(HOME, ".config", "tint2")
+          TINT2_CONF = os.path.join(TINT2_DIR, "tint2rc")
+
+          GLASS_PICOM = """backend = "xrender";
+          vsync = true;
+          shadow = true;
+          shadow-radius = 18;
+          shadow-offset-x = -12;
+          shadow-offset-y = -12;
+          shadow-opacity = 0.55;
+          fading = true;
+          fade-in-step = 0.04;
+          fade-out-step = 0.04;
+          inactive-opacity = 0.84;
+          active-opacity = 0.93;
+          frame-opacity = 0.85;
+          opacity-rule = [
+            "88:class_g = 'Tint2'",
+            "86:class_g = 'Lxterminal'",
+            "94:class_g = 'Firefox-esr'"
+          ];
+          """
+
+          def get_glass_state():
+              if os.path.exists(STATE_FILE):
+                  with open(STATE_FILE, "r") as f:
+                      return f.read().strip() == "1"
+              return True
+
+          def apply_liquid_glass(enabled):
+              os.makedirs(os.path.dirname(PICOM_CONF), exist_ok=True)
+              os.makedirs(TINT2_DIR, exist_ok=True)
+              with open(STATE_FILE, "w") as f:
+                  f.write("1" if enabled else "0")
+
+              subprocess.run(["pkill", "-x", "picom"], stderr=subprocess.DEVNULL)
+              if enabled:
+                  with open(PICOM_CONF, "w") as f:
+                      f.write(GLASS_PICOM)
+                  subprocess.Popen(["picom", "--config", PICOM_CONF], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  alpha = "62"
+                  border_alpha = "95"
+              else:
+                  alpha = "100"
+                  border_alpha = "100"
+
+              if os.path.exists("/etc/xdg/tint2/tint2rc"):
+                  with open("/etc/xdg/tint2/tint2rc", "r") as src:
+                      cfg = src.read()
+                  cfg = cfg.replace("background_color = #071120 62", f"background_color = #071120 {alpha}")
+                  cfg = cfg.replace("border_color = #38f6ff 95", f"border_color = #38f6ff {border_alpha}")
+                  with open(TINT2_CONF, "w") as dst:
+                      dst.write(cfg)
+                  subprocess.run(["pkill", "-USR1", "tint2"], stderr=subprocess.DEVNULL)
+
+          def set_wallpaper(theme_name):
+              path = f"/usr/share/backgrounds/diveos-{theme_name}.png"
+              if os.path.exists(path):
+                  subprocess.Popen(["feh", "--bg-fill", path])
+
+          def set_resolution(res):
+              out = subprocess.check_output("xrandr | grep ' connected' | awk '{print $1}'", shell=True).decode().strip().splitlines()
+              if out:
+                  subprocess.Popen(["xrandr", "--output", out[0], "--mode", res])
+
+          root = tk.Tk()
+          root.title("DiveOS 3.1 // Control Center")
+          root.geometry("460x430")
+          root.configure(bg="#060d18")
+          root.resizable(False, False)
+
+          header = tk.Label(root, text="DIVE // OS  CONTROL CENTER", font=("JetBrains Mono", 14, "bold"), fg="#38f6ff", bg="#060d18")
+          header.pack(pady=(18, 4))
+          sub = tk.Label(root, text="System Visuals, Liquid Glass Engine & Hardware", font=("JetBrains Mono", 9), fg="#7aa2c4", bg="#060d18")
+          sub.pack(pady=(0, 16))
+
+          glass_frame = tk.Frame(root, bg="#0b172a", highlightbackground="#38f6ff", highlightthickness=1, padx=14, pady=12)
+          glass_frame.pack(fill="x", padx=22, pady=6)
+
+          tk.Label(glass_frame, text="LIQUID GLASS UI ENGINE", font=("JetBrains Mono", 10, "bold"), fg="#ffffff", bg="#0b172a").pack(anchor="w")
+          tk.Label(glass_frame, text="Translucent frosted windows, floating glass HUD & animations", font=("JetBrains Mono", 8), fg="#8cb3d9", bg="#0b172a").pack(anchor="w", pady=(2, 8))
+
+          glass_var = tk.BooleanVar(value=get_glass_state())
+          status_lbl = tk.Label(glass_frame, text="", font=("JetBrains Mono", 9, "bold"), bg="#0b172a")
+          status_lbl.pack(anchor="w")
+
+          def toggle_glass():
+              state = glass_var.get()
+              apply_liquid_glass(state)
+              status_lbl.config(text=f"Status: {'ACTIVE (Liquid Glass Enabled)' if state else 'OFF (Solid Performance Mode)'}",
+                                fg="#38f6ff" if state else "#ffaa44")
+
+          chk = tk.Checkbutton(
+              glass_frame, text="Enable Liquid Glass Mode", variable=glass_var, command=toggle_glass,
+              font=("JetBrains Mono", 10, "bold"), fg="#38f6ff", bg="#0b172a", selectcolor="#060d18",
+              activebackground="#0b172a", activeforeground="#38f6ff"
+          )
+          chk.pack(anchor="w", pady=(4, 0))
+          toggle_glass()
+
+          wall_frame = tk.Frame(root, bg="#0b172a", highlightbackground="#1c3b5e", highlightthickness=1, padx=14, pady=10)
+          wall_frame.pack(fill="x", padx=22, pady=8)
+          tk.Label(wall_frame, text="CORE ATMOSPHERE THEME", font=("JetBrains Mono", 10, "bold"), fg="#ffffff", bg="#0b172a").pack(anchor="w", pady=(0, 6))
+          btn_row = tk.Frame(wall_frame, bg="#0b172a")
+          btn_row.pack(fill="x")
+          for label, key, col in [("Cyber Cyan", "cyan", "#38f6ff"), ("Plasma Violet", "violet", "#c084fc"), ("Matrix Emerald", "emerald", "#34d399")]:
+              tk.Button(btn_row, text=label, command=lambda k=key: set_wallpaper(k), font=("JetBrains Mono", 8, "bold"),
+                        fg="#060d18", bg=col, relief="flat", padx=8, pady=4).pack(side="left", padx=4)
+
+          res_frame = tk.Frame(root, bg="#0b172a", highlightbackground="#1c3b5e", highlightthickness=1, padx=14, pady=10)
+          res_frame.pack(fill="x", padx=22, pady=6)
+          tk.Label(res_frame, text="DISPLAY RESOLUTION", font=("JetBrains Mono", 10, "bold"), fg="#ffffff", bg="#0b172a").pack(anchor="w", pady=(0, 6))
+          res_row = tk.Frame(res_frame, bg="#0b172a")
+          res_row.pack(fill="x")
+          for r in ["1920x1080", "1600x900", "1280x720"]:
+              tk.Button(res_row, text=r, command=lambda mode=r: set_resolution(mode), font=("JetBrains Mono", 8, "bold"),
+                        fg="#38f6ff", bg="#132642", relief="flat", padx=10, pady=4).pack(side="left", padx=4)
+
+          root.mainloop()
+          EOF
+          chmod +x config/includes.chroot/usr/local/bin/diveos-settings
+
+          # 7. Build Custom Futuristic "DiveOS File Manager" (diveos-files)
+          cat <<'EOF' > config/includes.chroot/usr/local/bin/diveos-files
+          #!/usr/bin/env python3
+          import os
+          import sys
+          import shutil
+          import subprocess
+          import tkinter as tk
+          from tkinter import ttk, simpledialog, messagebox
+
+          HOME = os.path.expanduser("~")
+          START_DIR = sys.argv[1] if len(sys.argv) > 1 and os.path.isdir(sys.argv[1]) else HOME
+
+          class DiveOSFileManager:
+              def __init__(self, root):
+                  self.root = root
+                  self.root.title("DiveOS 3.1 // File Explorer")
+                  self.root.geometry("820x520")
+                  self.root.configure(bg="#060d18")
+                  self.current_path = os.path.abspath(START_DIR)
+
+                  # Top HUD Bar
+                  top_bar = tk.Frame(root, bg="#0b172a", highlightbackground="#1c3b5e", highlightthickness=1, padx=8, pady=6)
+                  top_bar.pack(fill="x", padx=10, pady=(10, 6))
+
+                  tk.Button(top_bar, text="⬆ Up", command=self.go_up, font=("JetBrains Mono", 9, "bold"),
+                            fg="#060d18", bg="#38f6ff", relief="flat", padx=8, pady=2).pack(side="left", padx=(0, 8))
+
+                  self.path_var = tk.StringVar(value=self.current_path)
+                  path_entry = tk.Entry(top_bar, textvariable=self.path_var, font=("JetBrains Mono", 9),
+                                        fg="#e6f9ff", bg="#060d18", insertbackground="#38f6ff", relief="flat")
+                  path_entry.pack(side="left", fill="x", expand=True, ipady=4, padx=4)
+                  path_entry.bind("<Return>", lambda e: self.navigate(self.path_var.get()))
+
+                  tk.Button(top_bar, text="Go", command=lambda: self.navigate(self.path_var.get()),
+                            font=("JetBrains Mono", 9, "bold"), fg="#38f6ff", bg="#132642", relief="flat", padx=8, pady=2).pack(side="left")
+
+                  # Action Toolbar
+                  act_bar = tk.Frame(root, bg="#060d18", padx=10, pady=2)
+                  act_bar.pack(fill="x")
+                  actions = [
+                      ("+ New Folder", self.new_folder),
+                      ("Make Executable", self.make_exec),
+                      ("Delete", self.delete_item),
+                      ("Terminal Here", self.open_terminal),
+                      ("Classic Explorer", lambda: subprocess.Popen(["pcmanfm", self.current_path]))
+                  ]
+                  for label, cmd in actions:
+                      tk.Button(act_bar, text=label, command=cmd, font=("JetBrains Mono", 8, "bold"),
+                                fg="#8be9fd", bg="#0b172a", activebackground="#132642", activeforeground="#38f6ff",
+                                relief="flat", padx=10, pady=4).pack(side="left", padx=(0, 6))
+
+                  # Main Split Layout
+                  main_frame = tk.Frame(root, bg="#060d18")
+                  main_frame.pack(fill="both", expand=True, padx=10, pady=8)
+
+                  # Left Sidebar (Quick Locations)
+                  sidebar = tk.Frame(main_frame, bg="#0b172a", highlightbackground="#1c3b5e", highlightthickness=1, width=175, padx=8, pady=10)
+                  sidebar.pack(side="left", fill="y", padx=(0, 8))
+                  sidebar.pack_propagate(False)
+
+                  tk.Label(sidebar, text="LOCATIONS", font=("JetBrains Mono", 8, "bold"), fg="#5c85ad", bg="#0b172a").pack(anchor="w", pady=(0, 6))
+
+                  places = [
+                      ("🏠 Home", HOME),
+                      ("⬇ Downloads", os.path.join(HOME, "Downloads")),
+                      ("🖥 Desktop", os.path.join(HOME, "Desktop")),
+                      ("📄 Documents", os.path.join(HOME, "Documents")),
+                      ("🪟 Windows C:\\", os.path.join(HOME, ".wine", "drive_c")),
+                      ("💾 System Root /", "/")
+                  ]
+                  for name, target in places:
+                      tk.Button(sidebar, text=name, anchor="w", command=lambda p=target: self.navigate(p),
+                                font=("JetBrains Mono", 9), fg="#e0f7ff", bg="#0b172a",
+                                activebackground="#132642", activeforeground="#38f6ff",
+                                relief="flat", padx=6, pady=5).pack(fill="x", pady=1)
+
+                  # Right File Treeview
+                  list_frame = tk.Frame(main_frame, bg="#0b172a", highlightbackground="#38f6ff", highlightthickness=1)
+                  list_frame.pack(side="left", fill="both", expand=True)
+
+                  style = ttk.Style()
+                  style.theme_use("clam")
+                  style.configure("Dive.Treeview", background="#07101f", foreground="#e6f9ff", fieldbackground="#07101f",
+                                  rowheight=26, font=("JetBrains Mono", 9), borderwidth=0)
+                  style.configure("Dive.Treeview.Heading", background="#0d1d36", foreground="#38f6ff",
+                                  font=("JetBrains Mono", 9, "bold"), relief="flat")
+                  style.map("Dive.Treeview", background=[("selected", "#14385c")], foreground=[("selected", "#38f6ff")])
+
+                  self.tree = ttk.Treeview(list_frame, columns=("type", "size"), style="Dive.Treeview", selectmode="browse")
+                  self.tree.heading("#0", text="Name", anchor="w")
+                  self.tree.heading("type", text="Type", anchor="w")
+                  self.tree.heading("size", text="Size", anchor="e")
+                  self.tree.column("#0", width=410)
+                  self.tree.column("type", width=110)
+                  self.tree.column("size", width=90, anchor="e")
+                  self.tree.pack(side="left", fill="both", expand=True)
+
+                  scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.tree.yview)
+                  scroll.pack(side="right", fill="y")
+                  self.tree.configure(yscrollcommand=scroll.set)
+                  self.tree.bind("<Double-1>", self.on_double_click)
+
+                  # Bottom Status Bar
+                  self.status = tk.Label(root, text="", font=("JetBrains Mono", 8), fg="#7aa2c4", bg="#060d18", anchor="w")
+                  self.status.pack(fill="x", padx=12, pady=(0, 8))
+
+                  self.refresh()
+
+              def format_size(self, size):
+                  for unit in ["B", "KB", "MB", "GB"]:
+                      if size < 1024:
+                          return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+                      size /= 1024
+                  return f"{size:.1f} TB"
+
+              def navigate(self, path):
+                  if not os.path.exists(path):
+                      os.makedirs(path, exist_ok=True)
+                  if os.path.isdir(path):
+                      self.current_path = os.path.abspath(path)
+                      self.path_var.set(self.current_path)
+                      self.refresh()
+
+              def go_up(self):
+                  parent = os.path.dirname(self.current_path)
+                  if parent and parent != self.current_path:
+                      self.navigate(parent)
+
+              def refresh(self):
+                  for item in self.tree.get_children():
+                      self.tree.delete(item)
+                  try:
+                      entries = os.listdir(self.current_path)
+                  except PermissionError:
+                      self.status.config(text="Access denied.")
+                      return
+
+                  dirs = sorted([e for e in entries if os.path.isdir(os.path.join(self.current_path, e)) and not e.startswith(".")], key=str.lower)
+                  files = sorted([e for e in entries if not os.path.isdir(os.path.join(self.current_path, e)) and not e.startswith(".")], key=str.lower)
+
+                  for d in dirs:
+                      self.tree.insert("", "end", iid=os.path.join(self.current_path, d), text=f"📁  {d}", values=("Folder", "--"))
+
+                  for f in files:
+                      full = os.path.join(self.current_path, f)
+                      ext = os.path.splitext(f)[1].lower()
+                      icon = "🪟" if ext == ".exe" else ("📦" if ext in [".appimage", ".zip", ".tar", ".gz"] else "📄")
+                      ftype = "Windows EXE" if ext == ".exe" else (ext[1:].upper() + " File" if ext else "File")
+                      try:
+                          sz = self.format_size(os.path.getsize(full))
+                      except OSError:
+                          sz = "--"
+                      self.tree.insert("", "end", iid=full, text=f"{icon}  {f}", values=(ftype, sz))
+
+                  self.status.config(text=f"{len(dirs)} folders, {len(files)} files  |  Path: {self.current_path}")
+
+              def on_double_click(self, event):
+                  sel = self.tree.selection()
+                  if not sel:
+                      return
+                  target = sel[0]
+                  if os.path.isdir(target):
+                      self.navigate(target)
+                  else:
+                      ext = os.path.splitext(target)[1].lower()
+                      if ext == ".exe":
+                          subprocess.Popen(["wine", target], cwd=os.path.dirname(target))
+                      elif ext == ".appimage":
+                          os.chmod(target, 0o755)
+                          subprocess.Popen([target], cwd=os.path.dirname(target))
+                      else:
+                          subprocess.Popen(["xdg-open", target])
+
+              def new_folder(self):
+                  name = simpledialog.askstring("New Folder", "Folder name:", parent=self.root)
+                  if name:
+                      os.makedirs(os.path.join(self.current_path, name), exist_ok=True)
+                      self.refresh()
+
+              def make_exec(self):
+                  sel = self.tree.selection()
+                  if sel and os.path.isfile(sel[0]):
+                      os.chmod(sel[0], 0o755)
+                      self.status.config(text=f"Executable permission granted: {os.path.basename(sel[0])}")
+
+              def delete_item(self):
+                  sel = self.tree.selection()
+                  if not sel:
+                      return
+                  target = sel[0]
+                  if messagebox.askyesno("Confirm Delete", f"Delete '{os.path.basename(target)}'?"):
+                      if os.path.isdir(target):
+                          shutil.rmtree(target)
+                      else:
+                          os.remove(target)
+                      self.refresh()
+
+              def open_terminal(self):
+                  subprocess.Popen(["lxterminal", f"--working-directory={self.current_path}"])
+
+          root = tk.Tk()
+          app = DiveOSFileManager(root)
+          root.mainloop()
+          EOF
+          chmod +x config/includes.chroot/usr/local/bin/diveos-files
+
+          # 8. Create Desktop Launchers (Settings, Custom File Manager, Wine EXE Runner)
+          mkdir -p config/includes.chroot/usr/share/applications
+          cat <<EOF > config/includes.chroot/usr/share/applications/diveos-settings.desktop
+          [Desktop Entry]
+          Type=Application
+          Name=DiveOS Settings
+          Comment=Configure Liquid Glass Mode & System Visuals
+          Exec=/usr/local/bin/diveos-settings
+          Icon=preferences-system
+          Categories=Settings;
+          EOF
+
+          cat <<EOF > config/includes.chroot/usr/share/applications/diveos-files.desktop
+          [Desktop Entry]
+          Type=Application
+          Name=DiveOS Files
+          Comment=Futuristic File Explorer
+          Exec=/usr/local/bin/diveos-files
+          Icon=system-file-manager
+          Categories=System;FileManager;
+          EOF
+
+          cat <<EOF > config/includes.chroot/usr/share/applications/wine-exe.desktop
+          [Desktop Entry]
+          Type=Application
+          Name=DiveOS Windows EXE Runner
+          Exec=wine %f
+          MimeType=application/x-ms-dos-executable;application/x-msdownload;application/x-executable;
+          Icon=wine
+          NoDisplay=false
+          EOF
+
+          mkdir -p config/includes.chroot/etc/xdg
+          cat <<EOF > config/includes.chroot/etc/xdg/mimeapps.list
+          [Default Applications]
+          inode/directory=diveos-files.desktop
+          application/x-ms-dos-executable=wine-exe.desktop
+          application/x-msdownload=wine-exe.desktop
+          EOF
+
+          # 9. Sleek Glass Window Border Theme ("DiveOS-Liquid")
+          mkdir -p config/includes.chroot/usr/share/themes/DiveOS-Liquid/openbox-3
+          cat <<EOF > config/includes.chroot/usr/share/themes/DiveOS-Liquid/openbox-3/themerc
+          window.active.title.bg: flat solid
+          window.active.title.bg.color: #081324
+          window.active.label.text.color: #38f6ff
+          window.active.button.unpressed.image.color: #38f6ff
+          window.active.border.color: #38f6ff
+
+          window.inactive.title.bg: flat solid
+          window.inactive.title.bg.color: #050b14
+          window.inactive.label.text.color: #4f7396
+          window.inactive.button.unpressed.image.color: #4f7396
+          window.inactive.border.color: #132a46
+
+          border.width: 1
+          padding.width: 10
+          padding.height: 7
+          window.label.text.justify: center
+          EOF
+
+          # 10. Configure Openbox & Right-Click Menu
+          mkdir -p config/includes.chroot/etc/xdg/openbox
+          cat <<EOF > config/includes.chroot/etc/xdg/openbox/rc.xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <openbox_config xmlns="http://openbox.org/3.4/rc">
+            <theme>
+              <name>DiveOS-Liquid</name>
+              <titleLayout>NLIMC</titleLayout>
+              <font place="ActiveWindow"><name>JetBrains Mono</name><size>10</size><weight>Bold</weight></font>
+              <font place="InactiveWindow"><name>JetBrains Mono</name><size>10</size></font>
+            </theme>
+          </openbox_config>
+          EOF
+
+          cat <<EOF > config/includes.chroot/etc/xdg/openbox/menu.xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <openbox_menu xmlns="http://openbox.org/3.4/rc">
+            <menu id="root-menu" label="DiveOS 3.1">
+              <item label="DiveOS Files (Explorer)"><action name="Execute"><command>diveos-files</command></action></item>
+              <item label="DiveOS Settings (Liquid Glass)"><action name="Execute"><command>diveos-settings</command></action></item>
+              <separator />
+              <item label="Web Browser (Firefox)"><action name="Execute"><command>firefox-esr</command></action></item>
+              <item label="Cyber Terminal"><action name="Execute"><command>lxterminal</command></action></item>
+              <item label="Downloads Folder"><action name="Execute"><command>diveos-files /home/user/Downloads</command></action></item>
+              <separator />
+              <item label="Reboot System"><action name="Execute"><command>systemctl reboot</command></action></item>
+              <item label="Power Off"><action name="Execute"><command>systemctl poweroff</command></action></item>
+            </menu>
+          </openbox_menu>
+          EOF
+
+          # 11. Autostart: Apply Liquid Glass, wallpaper, dock, & launch DiveOS Settings
+          cat <<EOF > config/includes.chroot/etc/xdg/openbox/autostart
+          mkdir -p ~/Downloads ~/Documents ~/Desktop
+          feh --bg-fill /usr/share/backgrounds/diveos-cyan.png &
+          mkdir -p ~/.config
+          cat <<PICOM > ~/.config/picom.conf
+          backend = "xrender";
+          vsync = true;
+          shadow = true;
+          shadow-radius = 18;
+          shadow-offset-x = -12;
+          shadow-offset-y = -12;
+          shadow-opacity = 0.55;
+          fading = true;
+          fade-in-step = 0.04;
+          fade-out-step = 0.04;
+          inactive-opacity = 0.84;
+          active-opacity = 0.93;
+          frame-opacity = 0.85;
+          opacity-rule = [
+            "88:class_g = 'Tint2'",
+            "86:class_g = 'Lxterminal'",
+            "94:class_g = 'Firefox-esr'"
+          ];
+          PICOM
+          picom --config ~/.config/picom.conf &
+          tint2 &
+          diveos-settings &
+          EOF
+
+          # 12. Floating Pill-Shaped Liquid Glass Dock (tint2)
+          mkdir -p config/includes.chroot/etc/xdg/tint2
+          cat <<EOF > config/includes.chroot/etc/xdg/tint2/tint2rc
+          rounded = 16
+          border_width = 1
+          background_color = #071120 62
+          border_color = #38f6ff 95
+
+          panel_items = LTSC
+          panel_size = 78% 46
+          panel_margin = 0 10
+          panel_padding = 14 5 14
+          panel_position = bottom center horizontal
+          panel_layer = top
+          panel_background_id = 1
+
+          launcher_padding = 10 4 14
+          launcher_icon_size = 28
+          launcher_icon_theme = Papirus-Dark
+          launcher_item_app = /usr/share/applications/diveos-files.desktop
+          launcher_item_app = /usr/share/applications/diveos-settings.desktop
+          launcher_item_app = /usr/share/applications/firefox-esr.desktop
+          launcher_item_app = /usr/share/applications/lxterminal.desktop
+
+          taskbar_mode = single_desktop
+          taskbar_padding = 8 2 8
+          task_font = JetBrains Mono 9
+          task_font_color = #e6f9ff 100
+          task_active_font_color = #38f6ff 100
+
+          time1_format = %H:%M
+          time2_format = DIVEOS 3.1
+          time1_font = JetBrains Mono Bold 10
+          time2_font = JetBrains Mono Bold 7
+          clock_font_color = #38f6ff 100
+          EOF
+
+          # 13. Generate 3 Custom High-Res Atmospheres
+          cat <<'EOF' > config/hooks/normal/0990-diveos-wallpapers.hook.chroot
+          #!/bin/sh
+          mkdir -p /usr/share/backgrounds
+          convert -size 1920x1080 radial-gradient:#0d2b4e-#03070f \
+            -fill none -stroke "rgba(56,246,255,0.14)" -strokewidth 1 \
+            -draw "circle 960,540 960,260 circle 960,540 960,420 line 0,540 1920,540" \
+            -font JetBrains-Mono-Bold -pointsize 52 -fill "#38f6ff" -gravity center \
+            -annotate +0-18 "DIVE // OS" -pointsize 16 -fill "#8be9fd" -annotate +0+28 "[ LIQUID GLASS ENGINE // v3.1 ]" \
+            /usr/share/backgrounds/diveos-cyan.png
+
+          convert -size 1920x1080 radial-gradient:#2a114b-#06030d \
+            -fill none -stroke "rgba(192,132,252,0.14)" -strokewidth 1 \
+            -draw "circle 960,540 960,260 circle 960,540 960,420 line 0,540 1920,540" \
+            -font JetBrains-Mono-Bold -pointsize 52 -fill "#c084fc" -gravity center \
+            -annotate +0-18 "DIVE // OS" -pointsize 16 -fill "#e9d5ff" -annotate +0+28 "[ PLASMA VIOLET // v3.1 ]" \
+            /usr/share/backgrounds/diveos-violet.png
+
+          convert -size 1920x1080 radial-gradient:#093326-#020a07 \
+            -fill none -stroke "rgba(52,211,153,0.14)" -strokewidth 1 \
+            -draw "circle 960,540 960,260 circle 960,540 960,420 line 0,540 1920,540" \
+            -font JetBrains-Mono-Bold -pointsize 52 -fill "#34d399" -gravity center \
+            -annotate +0-18 "DIVE // OS" -pointsize 16 -fill "#a7f3d0" -annotate +0+28 "[ MATRIX EMERALD // v3.1 ]" \
+            /usr/share/backgrounds/diveos-emerald.png
+          EOF
+          chmod +x config/hooks/normal/0990-diveos-wallpapers.hook.chroot
 
       - name: Build Bootable ISO
         run: |
