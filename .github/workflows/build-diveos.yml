@@ -1,7 +1,7 @@
 name: Build DiveOS ISO
 
 on:
-  workflow_dispatch: # Allows you to click "Run workflow" manually anytime
+  workflow_dispatch:
 
 jobs:
   build-iso:
@@ -11,7 +11,7 @@ jobs:
       - name: Install Debian live-build
         run: |
           sudo apt-get update
-          sudo apt-get install -y live-build debootstrap
+          sudo apt-get install -y live-build debootstrap debian-archive-keyring
 
       - name: Configure DiveOS
         run: |
@@ -26,15 +26,7 @@ jobs:
             --archive-areas "main contrib non-free-firmware"
 
           mkdir -p config/package-lists
-          cat <<EOF > config/package-lists/diveos.list.chroot
-          xorg
-          openbox
-          obconf
-          lxterminal
-          lightdm
-          firefox-esr
-          network-manager
-          EOF
+          printf "xorg\nopenbox\nobconf\nlxterminal\nlightdm\nfirefox-esr\nnetwork-manager\n" > config/package-lists/diveos.list.chroot
 
       - name: Build Bootable ISO
         run: |
