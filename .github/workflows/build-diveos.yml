@@ -1,0 +1,49 @@
+name: Build DiveOS ISO
+
+on:
+  workflow_dispatch: # Allows you to click "Run workflow" manually anytime
+
+jobs:
+  build-iso:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Install Debian live-build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y live-build debootstrap
+
+      - name: Configure DiveOS
+        run: |
+          mkdir -p diveos-build
+          cd diveos-build
+          lb config \
+            --distribution bookworm \
+            --architecture amd64 \
+            --binary-images iso-hybrid \
+            --image-name "DiveOS" \
+            --bootappend-live "boot=live components hostname=diveos username=user" \
+            --archive-areas "main contrib non-free-firmware"
+
+          mkdir -p config/package-lists
+          cat <<EOF > config/package-lists/diveos.list.chroot
+          xorg
+          openbox
+          obconf
+          lxterminal
+          lightdm
+          firefox-esr
+          network-manager
+          EOF
+
+      - name: Build Bootable ISO
+        run: |
+          cd diveos-build
+          sudo lb build
+
+      - name: Upload DiveOS ISO Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DiveOS-ISO
+          path: diveos-build/DiveOS-amd64.hybrid.iso
+          compression-level: 0
