@@ -6,6 +6,8 @@ on:
 jobs:
   build-iso:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     container:
       image: debian:bookworm
       options: --privileged
@@ -634,9 +636,9 @@ jobs:
           lb build
           mv *.iso "$GITHUB_WORKSPACE/DiveOS-amd64.hybrid.iso"
 
-      - name: Upload DiveOS ISO Artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish DiveOS ISO to Releases
+        uses: softprops/action-gh-release@v2
         with:
-          name: DiveOS-ISO
-          path: DiveOS-amd64.hybrid.iso
-          compression-level: 0
+          tag_name: v3.1-latest
+          name: DiveOS 3.1 ISO
+          files: DiveOS-amd64.hybrid.iso
