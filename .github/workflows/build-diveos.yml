@@ -6,27 +6,24 @@ on:
 jobs:
   build-iso:
     runs-on: ubuntu-latest
+    container:
+      image: debian:bookworm
+      options: --privileged
 
     steps:
-      - name: Install Debian live-build
+      - name: Install native Debian live-build
         run: |
-          sudo apt-get update
-          sudo apt-get install -y live-build debootstrap debian-archive-keyring
+          apt-get update
+          apt-get install -y live-build
 
       - name: Configure DiveOS
         run: |
-          mkdir -p diveos-build
-          cd diveos-build
+          mkdir -p /diveos-build
+          cd /diveos-build
           lb config \
-            --mode debian \
             --distribution bookworm \
             --architecture amd64 \
             --binary-images iso-hybrid \
-            --mirror-bootstrap http://deb.debian.org/debian/ \
-            --mirror-chroot http://deb.debian.org/debian/ \
-            --mirror-binary http://deb.debian.org/debian/ \
-            --security false \
-            --source false \
             --bootappend-live "boot=live components hostname=diveos username=user" \
             --archive-areas "main contrib non-free-firmware"
 
@@ -35,13 +32,13 @@ jobs:
 
       - name: Build Bootable ISO
         run: |
-          cd diveos-build
-          sudo lb build
-          mv live-image-amd64.hybrid.iso DiveOS-amd64.hybrid.iso
+          cd /diveos-build
+          lb build
+          mv live-image-amd64.hybrid.iso /github/workspace/DiveOS-amd64.hybrid.iso
 
       - name: Upload DiveOS ISO Artifact
         uses: actions/upload-artifact@v4
         with:
           name: DiveOS-ISO
-          path: diveos-build/DiveOS-amd64.hybrid.iso
+          path: DiveOS-amd64.hybrid.iso
           compression-level: 0
