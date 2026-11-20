@@ -39,6 +39,7 @@ jobs:
           mkdir -p diveos-stage/config/includes.chroot/usr/share/themes/DiveOS-Modern/openbox-3
           mkdir -p diveos-stage/config/includes.chroot/usr/local/bin
           mkdir -p diveos-stage/config/includes.chroot/usr/share/applications
+          mkdir -p diveos-stage/config/includes.chroot/opt
           mkdir -p diveos-stage/config/includes.chroot/etc/xdg/picom
           mkdir -p diveos-stage/config/includes.chroot/etc/xdg/tint2
           mkdir -p diveos-stage/config/includes.chroot/etc/skel/.config/openbox
@@ -112,13 +113,20 @@ jobs:
           EOF
           chmod +x diveos-stage/config/hooks/normal/0100-enable-i386-wine.hook.chroot
 
-          # 3. Pre-cache Wine Mono & Gecko
+          # 3. Pre-cache Wine Mono, Gecko & Prism Launcher AppImage
           curl -fL "https://dl.winehq.org/wine/wine-mono/9.3.0/wine-mono-9.3.0-x86.msi" \
             -o diveos-stage/config/includes.chroot/usr/share/wine/mono/wine-mono-9.3.0-x86.msi || true
           curl -fL "https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-x86.msi" \
             -o diveos-stage/config/includes.chroot/usr/share/wine/gecko/wine-gecko-2.47.4-x86.msi || true
           curl -fL "https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-x86_64.msi" \
             -o diveos-stage/config/includes.chroot/usr/share/wine/gecko/wine-gecko-2.47.4-x86_64.msi || true
+
+          PRISM_URL=$(curl -s -H "User-Agent: DiveOS" https://api.github.com/repos/PrismLauncher/PrismLauncher/releases/latest \
+            | grep -oE 'https://[^"]+\.AppImage' | grep -i 'Linux' | grep -i 'x86_64' | head -n 1 || true)
+          if [ -n "$PRISM_URL" ]; then
+            curl -fL "$PRISM_URL" -o diveos-stage/config/includes.chroot/opt/PrismLauncher.AppImage || true
+            chmod +x diveos-stage/config/includes.chroot/opt/PrismLauncher.AppImage || true
+          fi
 
           # 4. NetworkManager Auto-DHCP, LightDM & Sudoers
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/NetworkManager/conf.d/10-diveos-dhcp.conf
@@ -284,7 +292,7 @@ jobs:
               <item label="DiveOS Settings"><action name="Execute"><command>diveos-settings</command></action></item>
               <item label="Toggle Mobile Buttons"><action name="Execute"><command>diveos-mobile-toggle</command></action></item>
               <separator/>
-              <item label="Firefox Web Browser"><action name="Execute"><command>firefox-esr</command></action></item>
+              <item label="Firefox Web Browser"><action name="Execute"><command>diveos-firefox</command></action></item>
               <item label="File Manager"><action name="Execute"><command>pcmanfm</command></action></item>
               <item label="Terminal"><action name="Execute"><command>lxterminal</command></action></item>
               <separator/>
@@ -365,7 +373,7 @@ jobs:
           launcher_item_app = /usr/share/applications/pcmanfm.desktop
           launcher_item_app = /usr/share/applications/diveos-store.desktop
           launcher_item_app = /usr/share/applications/diveos-settings.desktop
-          launcher_item_app = /usr/share/applications/firefox-esr.desktop
+          launcher_item_app = /usr/share/applications/diveos-firefox.desktop
           launcher_item_app = /usr/share/applications/lxterminal.desktop
 
           taskbar_mode = single_desktop
@@ -387,8 +395,24 @@ jobs:
           clock_padding = 8 2
           EOF
 
-      - name: Stage DiveOS 5.2 apps (Mobile Pad, Settings, App Hub & Autostart)
+      - name: Stage DiveOS 5.2 apps (Firefox Wrapper, Mobile Pad, Settings, App Hub & Autostart)
         run: |
+          # Bulletproof Firefox Launcher (Guarantees writable profile, never "Profile Missing")
+          cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-firefox
+          #!/bin/bash
+          sudo chown -R "$(id -u):$(id -g)" "$HOME" 2>/dev/null || true
+          mkdir -p "$HOME/.mozilla/firefox" 2>/dev/null || true
+          if touch "$HOME/.mozilla/firefox/.write_test" 2>/dev/null; then
+            rm -f "$HOME/.mozilla/firefox/.write_test"
+            rm -rf "$HOME/.mozilla/firefox"/*.default*/.parentlock "$HOME/.mozilla/firefox"/*.default*/lock 2>/dev/null || true
+            exec /usr/bin/firefox-esr "$@"
+          else
+            mkdir -p "/tmp/diveos-ff-$USER"
+            exec /usr/bin/firefox-esr --no-remote --profile "/tmp/diveos-ff-$USER" "$@"
+          fi
+          EOF
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-firefox
+
           # Mobile Touch Controls Overlay
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-pad
           #!/usr/bin/env python3
@@ -744,10 +768,10 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-settings
 
-          # DiveOS App Hub & Easy Installer
+          # DiveOS App Hub & Easy Installer (Uses pre-bundled Prism Launcher or downloads latest Linux x86_64 AppImage)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-store
           #!/usr/bin/env python3
-          import os, subprocess, threading, tkinter as tk
+          import os, shutil, subprocess, threading, tkinter as tk
           from tkinter import filedialog
 
           class DiveOSStore(tk.Tk):
@@ -809,20 +833,28 @@ jobs:
 
               def install_prism(self):
                   def worker():
-                      self.set_status("Checking internet connection for Prism Launcher...")
-                      if not self.ensure_network():
-                          self.set_status("No internet connection. Check VirtualBox NAT adapter.")
-                          return
-                      self.set_status("Downloading Prism Launcher AppImage...")
                       os.makedirs(os.path.expanduser("~/Applications"), exist_ok=True)
                       dest = os.path.expanduser("~/Applications/PrismLauncher.AppImage")
-                      cmd = (
-                          "URL=$(curl -s https://api.github.com/repos/PrismLauncher/PrismLauncher/releases/latest "
-                          "| grep browser_download_url | grep -i 'x86_64.AppImage\"' | head -n 1 | cut -d '\"' -f 4); "
-                          f"curl -fL \"$URL\" -o \"{dest}\" && chmod +x \"{dest}\""
-                      )
-                      rc = subprocess.call(["bash", "-c", cmd])
-                      if rc == 0 and os.path.exists(dest) and os.path.getsize(dest) > 1000000:
+                      bundled = "/opt/PrismLauncher.AppImage"
+
+                      if os.path.exists(bundled) and os.path.getsize(bundled) > 1000000:
+                          self.set_status("Installing pre-bundled Prism Launcher...")
+                          shutil.copy2(bundled, dest)
+                          os.chmod(dest, 0o755)
+                      else:
+                          self.set_status("Checking internet connection for Prism Launcher...")
+                          if not self.ensure_network():
+                              self.set_status("No internet connection. Check VirtualBox NAT adapter.")
+                              return
+                          self.set_status("Downloading Prism Launcher AppImage from GitHub...")
+                          cmd = (
+                              "URL=$(curl -s -H 'User-Agent: DiveOS' https://api.github.com/repos/PrismLauncher/PrismLauncher/releases/latest "
+                              "| grep -oE 'https://[^\"]+\\.AppImage' | grep -i 'Linux' | grep -i 'x86_64' | head -n 1); "
+                              f"curl -fL \"$URL\" -o \"{dest}\" && chmod +x \"{dest}\""
+                          )
+                          subprocess.call(["bash", "-c", cmd])
+
+                      if os.path.exists(dest) and os.path.getsize(dest) > 1000000:
                           os.makedirs(os.path.expanduser("~/.local/share/applications"), exist_ok=True)
                           with open(os.path.expanduser("~/.local/share/applications/prismlauncher.desktop"), "w") as f:
                               f.write(f"[Desktop Entry]\nName=Prism Launcher\nExec={dest} --appimage-extract-and-run\nType=Application\nCategories=Game;\n")
@@ -865,6 +897,15 @@ jobs:
           Icon=/usr/share/diveos/icons/store.png
           Type=Application
           Categories=System;
+          EOF
+
+          cat << "EOF" > diveos-stage/config/includes.chroot/usr/share/applications/diveos-firefox.desktop
+          [Desktop Entry]
+          Name=Firefox Web Browser
+          Exec=diveos-firefox %u
+          Icon=firefox-esr
+          Type=Application
+          Categories=Network;WebBrowser;
           EOF
 
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/share/applications/diveos-wine.desktop
@@ -917,10 +958,8 @@ jobs:
           ln -sf /usr/share/zoneinfo/Europe/Bucharest /etc/localtime
           echo "Europe/Bucharest" > /etc/timezone
           /usr/local/bin/diveos-gen-assets
-          id -u user >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash -G sudo user
-          echo "user:live" | chpasswd
           rm -rf /etc/skel/.mozilla /etc/skel/.cache
-          chown -R 1000:1000 /etc/skel /home/user
+          chown -R 1000:1000 /etc/skel
           EOF
           chmod +x diveos-stage/config/hooks/normal/0200-diveos-finalize.hook.chroot
 
@@ -944,7 +983,7 @@ jobs:
                 --architecture amd64 \
                 --binary-images iso-hybrid \
                 --archive-areas "main contrib non-free non-free-firmware" \
-                --bootappend-live "boot=live components username=user hostname=diveos timezone=Europe/Bucharest locales=en_US.UTF-8 quiet splash" \
+                --bootappend-live "boot=live components username=user hostname=diveos timezone=Europe/Bucharest locales=en_US.UTF-8 quiet splash loglevel=3" \
                 --iso-application "DiveOS 5.2" \
                 --iso-publisher "DiveOS Project" \
                 --iso-volume "DiveOS-5.2" \
