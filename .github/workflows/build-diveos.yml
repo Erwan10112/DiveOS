@@ -1,1408 +1,968 @@
-name: Build DiveOS ISO
+name: Build DiveOS 5.2 Full ISO
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/build-diveos.yml'
 
 jobs:
   build-iso:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    container:
-      image: debian:bookworm
-      options: --privileged
 
     steps:
-      - name: Install native Debian live-build
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free up disk space on runner
         run: |
-          apt-get update
-          apt-get install -y live-build
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get clean
+          df -h
 
-      - name: Configure DiveOS 5.1 True Liquid Glass + WineHQ + App Hub Edition
+      - name: Build DiveOS 5.2 Full Live ISO inside Debian Bookworm container
         run: |
-          mkdir -p /diveos-build
-          cd /diveos-build
-          lb config \
-            --distribution bookworm \
-            --architecture amd64 \
-            --architectures amd64 \
-            --binary-images iso-hybrid \
-            --apt-recommends false \
-            --compression xz \
-            --iso-application "DiveOS" \
-            --iso-volume "DiveOS" \
-            --bootappend-live "boot=live components hostname=diveos username=user noprompt quiet loglevel=3 systemd.show_status=false" \
-            --archive-areas "main contrib non-free non-free-firmware"
+          docker run --rm --privileged \
+            -v "${{ github.workspace }}:/workspace" \
+            debian:bookworm bash -c '
+              set -euo pipefail
+              export DEBIAN_FRONTEND=noninteractive
 
-          # 1. Core packages + GLX/Mesa for true Picom blur + Clean Fonts + NetworkManager + Java
-          mkdir -p config/package-lists
-          cat <<EOF > config/package-lists/diveos.list.chroot
-          live-boot
-          live-config
-          live-config-systemd
-          systemd-timesyncd
-          dbus-x11
-          sudo
-          ca-certificates
-          curl
-          wget
-          gnupg
-          xorg
-          xserver-xorg-video-vmware
-          xserver-xorg-video-vesa
-          xserver-xorg-input-all
-          x11-xserver-utils
-          openbox
-          tint2
-          feh
-          picom
-          imagemagick
-          lxterminal
-          pcmanfm
-          lightdm
-          lightdm-gtk-greeter
-          firefox-esr
-          network-manager
-          iproute2
-          python3
-          python3-tk
-          python3-pil
-          python3-pil.imagetk
-          xdotool
-          zram-tools
-          libfuse2
-          libgl1-mesa-dri
-          libgl1-mesa-glx
-          mesa-utils
-          fonts-inter
-          fonts-jetbrains-mono
-          fonts-noto-color-emoji
-          papirus-icon-theme
-          openjdk-17-jre
-          cabextract
-          unzip
-          p7zip-full
-          EOF
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                live-build debootstrap squashfs-tools xorriso isolinux syslinux-common \
+                ca-certificates curl wget gnupg
 
-          # 2. Pre-create user & passwordless sudo
-          mkdir -p config/hooks/normal
-          cat <<'EOF' > config/hooks/normal/0050-setup-live-user.hook.chroot
-          #!/bin/sh
-          if ! id -u user >/dev/null 2>&1; then
-            useradd -m -s /bin/bash -G sudo,audio,video,plugdev,netdev user
-          fi
-          echo "user:live" | chpasswd
-          echo "user ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/diveos-user
-          chmod 0440 /etc/sudoers.d/diveos-user
-          systemctl enable systemd-timesyncd || true
-          systemctl enable NetworkManager || true
-          EOF
-          chmod +x config/hooks/normal/0050-setup-live-user.hook.chroot
+              mkdir -p /build/diveos
+              cd /build/diveos
 
-          # 3. Install WineHQ Stable + Pre-cache Mono & Gecko (Error-safe)
-          cat <<'EOF' > config/hooks/normal/0100-install-winehq.hook.chroot
-          #!/bin/sh
-          set -e
-          dpkg --add-architecture i386
-          mkdir -pm755 /etc/apt/keyrings
-          curl -fsSL --retry 3 https://dl.winehq.org/wine-builds/winehq.key | gpg --dearmor -o /etc/apt/keyrings/winehq-archive.key
-          curl -fsSL --retry 3 -o /etc/apt/sources.list.d/winehq-bookworm.sources https://dl.winehq.org/wine-builds/debian/dists/bookworm/winehq-bookworm.sources
-          apt-get update
-          apt-get install -y --install-recommends winehq-stable
+              lb config \
+                --distribution bookworm \
+                --architecture amd64 \
+                --binary-images iso-hybrid \
+                --archive-areas "main contrib non-free non-free-firmware" \
+                --bootappend-live "boot=live components username=user hostname=diveos timezone=Europe/Bucharest locales=en_US.UTF-8 quiet splash" \
+                --iso-application "DiveOS 5.2" \
+                --iso-publisher "DiveOS Project" \
+                --iso-volume "DiveOS-5.2" \
+                --debian-installer false \
+                --memtest none \
+                --apt-recommends false
 
-          mkdir -p /usr/share/wine/mono /usr/share/wine/gecko
-          curl -fsSL --retry 2 -o /usr/share/wine/mono/wine-mono-9.3.0-x86.msi https://dl.winehq.org/wine/wine-mono/9.3.0/wine-mono-9.3.0-x86.msi || true
-          curl -fsSL --retry 2 -o /usr/share/wine/gecko/wine-gecko-2.47.4-x86.msi https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-x86.msi || true
-          curl -fsSL --retry 2 -o /usr/share/wine/gecko/wine-gecko-2.47.4-x86_64.msi https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-x86_64.msi || true
+              # 1. Complete Package List
+              mkdir -p config/package-lists
+              cat << "EOF" > config/package-lists/diveos.list.chroot
+              xorg
+              xserver-xorg-video-vmware
+              xserver-xorg-input-all
+              mesa-utils
+              openbox
+              obconf
+              lightdm
+              lightdm-gtk-greeter
+              tint2
+              picom
+              feh
+              pcmanfm
+              gvfs
+              lxterminal
+              firefox-esr
+              network-manager
+              network-manager-gnome
+              isc-dhcp-client
+              iproute2
+              iputils-ping
+              dnsutils
+              curl
+              wget
+              ca-certificates
+              gnupg
+              python3
+              python3-tk
+              python3-pil
+              python3-pil.imagetk
+              xdotool
+              scrot
+              xclip
+              pulseaudio
+              pavucontrol
+              alsa-utils
+              openjdk-17-jre
+              libfuse2
+              gdebi
+              vlc
+              unzip
+              p7zip-full
+              zenity
+              policykit-1
+              sudo
+              fonts-dejavu
+              fonts-noto-color-emoji
+              papirus-icon-theme
+              EOF
 
-          apt-get clean
-          rm -rf /var/lib/apt/lists/*
-          EOF
-          chmod +x config/hooks/normal/0100-install-winehq.hook.chroot
+              # 2. WineHQ Bookworm Repository & Multi-Arch Support
+              mkdir -p config/archives
+              curl -fsSL https://dl.winehq.org/wine-builds/winehq.key | gpg --dearmor > config/archives/winehq.key.chroot
+              echo "deb [arch=amd64,i386] https://dl.winehq.org/wine-builds/debian/ bookworm main" > config/archives/winehq.list.chroot
 
-          # 4. ZRAM Swap & Crisp Anti-Aliased Font Rendering
-          mkdir -p config/includes.chroot/etc/default
-          cat <<EOF > config/includes.chroot/etc/default/zramswap
-          ALGO=lz4
-          PERCENT=50
-          PRIORITY=100
-          EOF
+              mkdir -p config/hooks/normal
+              cat << "EOF" > config/hooks/normal/0100-enable-i386-wine.hook.chroot
+              #!/bin/bash
+              set -e
+              dpkg --add-architecture i386
+              apt-get update
+              apt-get install -y --install-recommends winehq-stable || apt-get install -y wine wine32 wine64
+              EOF
+              chmod +x config/hooks/normal/0100-enable-i386-wine.hook.chroot
 
-          mkdir -p config/includes.chroot/etc/fonts
-          cat <<EOF > config/includes.chroot/etc/fonts/local.conf
-          <?xml version="1.0"?>
-          <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
-          <fontconfig>
-            <match target="font">
-              <edit name="antialias" mode="assign"><bool>true</bool></edit>
-              <edit name="hinting" mode="assign"><bool>true</bool></edit>
-              <edit name="hintstyle" mode="assign"><const>hintslight</const></edit>
-              <edit name="rgba" mode="assign"><const>rgb</const></edit>
-              <edit name="lcdfilter" mode="assign"><const>lcddefault</const></edit>
-            </match>
-          </fontconfig>
-          EOF
+              # 3. Pre-cache Wine Mono & Gecko (Eliminates startup popups and .exe freezes)
+              mkdir -p config/includes.chroot/usr/share/wine/mono
+              mkdir -p config/includes.chroot/usr/share/wine/gecko
+              curl -fL "https://dl.winehq.org/wine/wine-mono/9.3.0/wine-mono-9.3.0-x86.msi" \
+                -o config/includes.chroot/usr/share/wine/mono/wine-mono-9.3.0-x86.msi || true
+              curl -fL "https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-x86.msi" \
+                -o config/includes.chroot/usr/share/wine/gecko/wine-gecko-2.47.4-x86.msi || true
+              curl -fL "https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-x86_64.msi" \
+                -o config/includes.chroot/usr/share/wine/gecko/wine-gecko-2.47.4-x86_64.msi || true
 
-          # 5. OS Identity & Boot Menu
-          mkdir -p config/includes.chroot/etc
-          cat <<EOF > config/includes.chroot/etc/os-release
-          PRETTY_NAME="DiveOS 5.1"
-          NAME="DiveOS"
-          VERSION_ID="5.1"
-          VERSION="5.1"
-          ID=diveos
-          ID_LIKE=debian
-          EOF
-          echo "DiveOS 5.1 \n \l" > config/includes.chroot/etc/issue
-          echo "DiveOS 5.1" > config/includes.chroot/etc/issue.net
+              # 4. NetworkManager Auto-DHCP Configuration
+              mkdir -p config/includes.chroot/etc/NetworkManager/conf.d
+              cat << "EOF" > config/includes.chroot/etc/NetworkManager/conf.d/10-diveos-dhcp.conf
+              [main]
+              plugins=ifupdown,keyfile
+              dhcp=dhclient
 
-          mkdir -p config/includes.binary/isolinux
-          cat <<EOF > config/includes.binary/isolinux/menu.cfg
-          menu hshift 0
-          menu width 82
-          menu title DiveOS 5.1 // TRUE LIQUID GLASS EDITION
-          include stdmenu.cfg
-          include live.cfg
-          menu clear
-          EOF
+              [ifupdown]
+              managed=true
 
-          # 6. Passwordless Auto-Login
-          mkdir -p config/includes.chroot/etc/lightdm/lightdm.conf.d
-          cat <<EOF > config/includes.chroot/etc/lightdm/lightdm.conf.d/50-autologin.conf
-          [Seat:*]
-          autologin-user=user
-          autologin-user-timeout=0
-          autologin-session=openbox
-          user-session=openbox
-          EOF
+              [device]
+              wifi.scan-rand-mac-address=no
+              EOF
 
-          # 7. True Liquid Glass Compositor Launcher (GLX Kawase Blur on Menus, Dock & Windows + safe fallback)
-          mkdir -p config/includes.chroot/usr/local/bin
-          cat <<'EOF' > config/includes.chroot/usr/local/bin/diveos-glass-engine
-          #!/bin/bash
-          MODE="${1:-on}"
-          CONF_GLX="$HOME/.config/picom-glass-glx.conf"
-          CONF_XRENDER="$HOME/.config/picom-glass-xrender.conf"
-          mkdir -p "$HOME/.config"
+              mkdir -p config/includes.chroot/etc/network
+              cat << "EOF" > config/includes.chroot/etc/network/interfaces
+              auto lo
+              iface lo inet loopback
+              EOF
 
-          cat << 'GLXEOF' > "$CONF_GLX"
-          backend = "glx";
-          glx-no-stencil = true;
-          vsync = true;
+              # 5. LightDM Autologin & Passwordless Sudo
+              mkdir -p config/includes.chroot/etc/lightdm/lightdm.conf.d
+              cat << "EOF" > config/includes.chroot/etc/lightdm/lightdm.conf.d/50-diveos-autologin.conf
+              [Seat:*]
+              autologin-user=user
+              autologin-user-timeout=0
+              user-session=openbox
+              EOF
 
-          corner-radius = 12;
-          rounded-corners-exclude = [
-            "window_type = 'desktop'"
-          ];
+              mkdir -p config/includes.chroot/etc/sudoers.d
+              cat << "EOF" > config/includes.chroot/etc/sudoers.d/diveos-user
+              user ALL=(ALL) NOPASSWD: ALL
+              EOF
+              chmod 0440 config/includes.chroot/etc/sudoers.d/diveos-user
 
-          shadow = true;
-          shadow-radius = 22;
-          shadow-offset-x = -14;
-          shadow-offset-y = -14;
-          shadow-opacity = 0.48;
+              # 6. Directory Scaffolding
+              mkdir -p config/includes.chroot/usr/share/diveos/wallpapers
+              mkdir -p config/includes.chroot/usr/share/diveos/icons
+              mkdir -p config/includes.chroot/usr/share/themes/DiveOS-Modern/openbox-3
+              mkdir -p config/includes.chroot/usr/local/bin
+              mkdir -p config/includes.chroot/etc/xdg/picom
+              mkdir -p config/includes.chroot/etc/xdg/tint2
+              mkdir -p config/includes.chroot/etc/skel/.config/openbox
+              mkdir -p config/includes.chroot/etc/skel/.config/diveos
+              mkdir -p config/includes.chroot/etc/skel/Desktop
 
-          fading = true;
-          fade-in-step = 0.06;
-          fade-out-step = 0.06;
+              # 7. Wallpaper & Icon Generator
+              cat << "EOF" > config/includes.chroot/usr/local/bin/diveos-gen-assets
+              #!/usr/bin/env python3
+              import os
+              from PIL import Image, ImageDraw
 
-          blur-method = "dual_kawase";
-          blur-strength = 6;
-          blur-background = true;
-          blur-background-frame = true;
-          blur-background-fixed = true;
-          blur-background-exclude = [
-            "window_type = 'desktop'"
-          ];
+              os.makedirs("/usr/share/diveos/wallpapers", exist_ok=True)
+              os.makedirs("/usr/share/diveos/icons", exist_ok=True)
 
-          inactive-opacity = 0.84;
-          active-opacity = 0.90;
-          frame-opacity = 0.82;
-          menu-opacity = 0.80;
+              presets = {
+                  "midnight.png": ((10, 18, 34), (24, 56, 94)),
+                  "aurora.png":   ((12, 36, 48), (20, 94, 96)),
+                  "obsidian.png": ((15, 16, 22), (46, 48, 66)),
+                  "sunset.png":   ((36, 18, 44), (104, 44, 72)),
+              }
+              W, H = 1920, 1080
+              for name, (c1, c2) in presets.items():
+                  img = Image.new("RGB", (W, H))
+                  draw = ImageDraw.Draw(img)
+                  for y in range(H):
+                      t = y / H
+                      r = int(c1[0] * (1 - t) + c2[0] * t)
+                      g = int(c1[1] * (1 - t) + c2[1] * t)
+                      b = int(c1[2] * (1 - t) + c2[2] * t)
+                      draw.line([(0, y), (W, y)], fill=(r, g, b))
+                  img.save(f"/usr/share/diveos/wallpapers/{name}")
 
-          opacity-rule = [
-            "78:window_type = 'popup_menu'",
-            "78:window_type = 'dropdown_menu'",
-            "78:window_type = 'menu'",
-            "80:window_type = 'tooltip'",
-            "80:class_g = 'Tint2'",
-            "84:class_g = 'Lxterminal'",
-            "88:class_g = 'Tk'",
-            "96:class_g = 'Firefox-esr'"
-          ];
-          GLXEOF
+              def make_icon(fname, bg, fg, shape):
+                  im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+                  d = ImageDraw.Draw(im)
+                  d.rounded_rectangle([4, 4, 60, 60], radius=14, fill=bg)
+                  if shape == "gear":
+                      d.ellipse([20, 20, 44, 44], outline=fg, width=5)
+                  elif shape == "store":
+                      d.rectangle([20, 22, 44, 44], fill=fg)
+                      d.arc([24, 14, 40, 28], 180, 360, fill=fg, width=3)
+                  elif shape == "pad":
+                      d.rounded_rectangle([14, 22, 50, 42], radius=8, fill=fg)
+                  im.save(f"/usr/share/diveos/icons/{fname}")
 
-          cat << 'XREOF' > "$CONF_XRENDER"
-          backend = "xrender";
-          vsync = true;
-          shadow = true;
-          shadow-radius = 18;
-          shadow-offset-x = -12;
-          shadow-offset-y = -12;
-          shadow-opacity = 0.45;
-          fading = true;
-          fade-in-step = 0.06;
-          fade-out-step = 0.06;
-          inactive-opacity = 0.84;
-          active-opacity = 0.90;
-          frame-opacity = 0.82;
-          menu-opacity = 0.78;
-          opacity-rule = [
-            "76:window_type = 'popup_menu'",
-            "76:window_type = 'dropdown_menu'",
-            "76:window_type = 'menu'",
-            "78:class_g = 'Tint2'",
-            "84:class_g = 'Lxterminal'",
-            "88:class_g = 'Tk'",
-            "96:class_g = 'Firefox-esr'"
-          ];
-          XREOF
+              make_icon("settings.png", (2, 132, 199, 255), (248, 250, 252, 255), "gear")
+              make_icon("store.png",    (16, 185, 129, 255), (5, 46, 22, 255),   "store")
+              make_icon("mobile.png",   (124, 58, 237, 255), (248, 250, 252, 255), "pad")
+              EOF
+              chmod +x config/includes.chroot/usr/local/bin/diveos-gen-assets
 
-          pkill -x picom 2>/dev/null || true
-          sleep 0.2
+              # 8. Openbox Modern Dark Window Theme (DiveOS-Modern)
+              cat << "EOF" > config/includes.chroot/usr/share/themes/DiveOS-Modern/openbox-3/themerc
+              window.active.title.bg: flat solid
+              window.active.title.bg.color: #0f172a
+              window.active.label.text.color: #f8fafc
+              window.active.button.unpressed.bg: flat solid
+              window.active.button.unpressed.bg.color: #0f172a
+              window.active.button.unpressed.image.color: #38bdf8
+              window.active.button.hover.bg: flat solid
+              window.active.button.hover.bg.color: #1e293b
+              window.active.border.color: #38bdf8
 
-          if [ "$MODE" = "on" ]; then
-            picom --config "$CONF_GLX" -b 2>/dev/null || picom --config "$CONF_XRENDER" -b 2>/dev/null || true
-          fi
-          EOF
-          chmod +x config/includes.chroot/usr/local/bin/diveos-glass-engine
+              window.inactive.title.bg: flat solid
+              window.inactive.title.bg.color: #0b1120
+              window.inactive.label.text.color: #64748b
+              window.inactive.button.unpressed.bg: flat solid
+              window.inactive.button.unpressed.bg.color: #0b1120
+              window.inactive.button.unpressed.image.color: #475569
+              window.inactive.border.color: #1e293b
 
-          # 8. Floating Mobile Buttons Overlay App (diveos-mobile-pad)
-          cat <<'EOF' > config/includes.chroot/usr/local/bin/diveos-mobile-pad
-          #!/usr/bin/env python3
-          import os, json, subprocess
-          import tkinter as tk
+              border.width: 1
+              padding.width: 8
+              padding.height: 5
+              window.label.text.justify: left
 
-          HOME = os.path.expanduser("~")
-          CONFIG_FILE = os.path.join(HOME, ".diveos_mobile_buttons.json")
+              menu.title.bg: flat solid
+              menu.title.bg.color: #0f172a
+              menu.title.text.color: #38bdf8
+              menu.items.bg: flat solid
+              menu.items.bg.color: #0b1120
+              menu.items.text.color: #e2e8f0
+              menu.items.active.bg: flat solid
+              menu.items.active.bg.color: #0284c7
+              menu.items.active.text.color: #ffffff
+              menu.border.color: #38bdf8
+              menu.border.width: 1
+              EOF
 
-          DEFAULT_CONFIG = {
-              "x": 60,
-              "y": 420,
-              "buttons": [
-                  {"label": "W", "key": "w", "size": 68},
-                  {"label": "A", "key": "a", "size": 68},
-                  {"label": "S", "key": "s", "size": 68},
-                  {"label": "D", "key": "d", "size": 68},
-                  {"label": "SPACE", "key": "space", "size": 84},
-                  {"label": "SHIFT", "key": "Shift_L", "size": 74},
-                  {"label": "E", "key": "e", "size": 64},
-                  {"label": "ESC", "key": "Escape", "size": 60}
+              # 9. Openbox Configuration (rc.xml) & Right-Click Desktop Menu (menu.xml)
+              cat << "EOF" > config/includes.chroot/etc/skel/.config/openbox/rc.xml
+              <?xml version="1.0" encoding="UTF-8"?>
+              <openbox_config xmlns="http://openbox.org/3.4/rc">
+                <resistance><strength>10</strength><screen_edge_strength>20</screen_edge_strength></resistance>
+                <focus><focusNew>yes</focusNew><followMouse>no</followMouse></focus>
+                <placement><policy>Smart</policy><center>yes</center></placement>
+                <theme>
+                  <name>DiveOS-Modern</name>
+                  <titleLayout>NLIMC</titleLayout>
+                  <keepBorder>yes</keepBorder>
+                  <animateIconify>yes</animateIconify>
+                  <font place="ActiveWindow"><name>Sans</name><size>10</size><weight>Bold</weight><slant>Normal</slant></font>
+                  <font place="InactiveWindow"><name>Sans</name><size>10</size><weight>Normal</weight><slant>Normal</slant></font>
+                  <font place="MenuHeader"><name>Sans</name><size>10</size><weight>Bold</weight><slant>Normal</slant></font>
+                  <font place="MenuItem"><name>Sans</name><size>10</size><weight>Normal</weight><slant>Normal</slant></font>
+                </theme>
+                <desktops><number>1</number><firstdesk>1</firstdesk><names><name>DiveOS</name></names></desktops>
+                <keyboard>
+                  <keybind key="A-F4"><action name="Close"/></keybind>
+                  <keybind key="A-Tab"><action name="NextWindow"/></keybind>
+                  <keybind key="C-A-t"><action name="Execute"><command>lxterminal</command></action></keybind>
+                </keyboard>
+                <mouse>
+                  <context name="Frame">
+                    <mousebind button="A-Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+                    <mousebind button="A-Left" action="Drag"><action name="Move"/></mousebind>
+                    <mousebind button="A-Right" action="Drag"><action name="Resize"/></mousebind>
+                  </context>
+                  <context name="Titlebar">
+                    <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+                    <mousebind button="Left" action="Drag"><action name="Move"/></mousebind>
+                    <mousebind button="Left" action="DoubleClick"><action name="ToggleMaximize"/></mousebind>
+                  </context>
+                  <context name="Root">
+                    <mousebind button="Right" action="Press"><action name="ShowMenu"><menu>root-menu</menu></action></mousebind>
+                  </context>
+                </mouse>
+              </openbox_config>
+              EOF
+
+              cat << "EOF" > config/includes.chroot/etc/skel/.config/openbox/menu.xml
+              <?xml version="1.0" encoding="UTF-8"?>
+              <openbox_menu xmlns="http://openbox.org/3.4/menu">
+                <menu id="root-menu" label="DiveOS 5.2">
+                  <item label="DiveOS App Hub"><action name="Execute"><command>diveos-store</command></action></item>
+                  <item label="DiveOS Settings"><action name="Execute"><command>diveos-settings</command></action></item>
+                  <item label="Toggle Mobile Buttons"><action name="Execute"><command>diveos-mobile-toggle</command></action></item>
+                  <separator/>
+                  <item label="Firefox Web Browser"><action name="Execute"><command>firefox-esr</command></action></item>
+                  <item label="File Manager"><action name="Execute"><command>pcmanfm</command></action></item>
+                  <item label="Terminal"><action name="Execute"><command>lxterminal</command></action></item>
+                  <separator/>
+                  <item label="Restart Liquid Glass"><action name="Execute"><command>diveos-glass-engine</command></action></item>
+                  <item label="Reconfigure Openbox"><action name="Reconfigure"/></item>
+                  <separator/>
+                  <item label="Reboot"><action name="Execute"><command>sudo reboot</command></action></item>
+                  <item label="Power Off"><action name="Execute"><command>sudo poweroff</command></action></item>
+                </menu>
+              </openbox_menu>
+              EOF
+
+              # 10. Liquid Glass Engine (Picom Dual-Kawase + XRender Auto-Fallback + Toggle)
+              cat << "EOF" > config/includes.chroot/etc/xdg/picom/picom.conf
+              backend = "glx";
+              vsync = true;
+              corner-radius = 12;
+              rounded-corners-exclude = [
+                "window_type = '\''desktop'\''"
+              ];
+              blur-method = "dual_kawase";
+              blur-strength = 6;
+              blur-background = true;
+              blur-background-frame = true;
+              blur-background-fixed = true;
+              blur-background-exclude = [
+                "window_type = '\''desktop'\''",
+                "_GTK_FRAME_EXTENTS@:c"
+              ];
+              inactive-opacity = 0.94;
+              active-opacity = 0.98;
+              menu-opacity = 0.88;
+              fading = true;
+              fade-in-step = 0.05;
+              fade-out-step = 0.05;
+              EOF
+
+              cat << "EOF" > config/includes.chroot/usr/local/bin/diveos-glass-engine
+              #!/bin/bash
+              STATE_FILE="$HOME/.config/diveos/glass_enabled"
+              mkdir -p "$HOME/.config/diveos"
+              [ -f "$STATE_FILE" ] || echo "1" > "$STATE_FILE"
+
+              pkill -x picom || true
+              sleep 0.25
+
+              if [ "$(cat "$STATE_FILE")" = "0" ]; then
+                exit 0
+              fi
+
+              if glxinfo 2>/dev/null | grep -q "direct rendering: Yes"; then
+                picom --config /etc/xdg/picom/picom.conf -b
+              else
+                picom --backend xrender --corner-radius 10 -b
+              fi
+              EOF
+              chmod +x config/includes.chroot/usr/local/bin/diveos-glass-engine
+
+              # 11. Tint2 Rounded Glass Dock
+              cat << "EOF" > config/includes.chroot/etc/xdg/tint2/tint2rc
+              rounded = 16
+              border_width = 1
+              border_sides = TBLR
+              background_color = #0f172a 80
+              border_color = #38bdf8 60
+
+              panel_items = LTSC
+              panel_size = 78% 46
+              panel_margin = 0 10
+              panel_padding = 12 4 10
+              panel_background_id = 1
+              panel_position = bottom center horizontal
+              panel_layer = top
+              panel_dock = 0
+              strut_policy = follow_size
+
+              launcher_padding = 6 2 10
+              launcher_icon_size = 26
+              launcher_item_app = /usr/share/applications/pcmanfm.desktop
+              launcher_item_app = /usr/share/applications/diveos-store.desktop
+              launcher_item_app = /usr/share/applications/diveos-settings.desktop
+              launcher_item_app = /usr/share/applications/firefox-esr.desktop
+              launcher_item_app = /usr/share/applications/lxterminal.desktop
+
+              taskbar_mode = single_desktop
+              taskbar_padding = 6 2 6
+              taskbar_active_background_id = 1
+              task_text = 1
+              task_icon = 1
+              task_font = Sans 9
+              task_font_color = #f8fafc 100
+
+              systray_padding = 6 2 6
+              systray_icon_size = 18
+
+              time1_format = %H:%M
+              time2_format = %d %b
+              time1_font = Sans Bold 10
+              time2_font = Sans 8
+              clock_font_color = #f8fafc 100
+              clock_padding = 8 2
+              EOF
+
+              # 12. Mobile Touch Controls Overlay + Toggle Helper
+              cat << "EOF" > config/includes.chroot/usr/local/bin/diveos-mobile-pad
+              #!/usr/bin/env python3
+              import json, os, subprocess, tkinter as tk
+
+              CFG_PATH = os.path.expanduser("~/.config/diveos/mobile_buttons.json")
+              DEFAULT_BUTTONS = [
+                  {"label": "W",     "key": "w",       "x": 110,  "y": 420, "w": 64,  "h": 64},
+                  {"label": "A",     "key": "a",       "x": 40,   "y": 490, "w": 64,  "h": 64},
+                  {"label": "S",     "key": "s",       "x": 110,  "y": 490, "w": 64,  "h": 64},
+                  {"label": "D",     "key": "d",       "x": 180,  "y": 490, "w": 64,  "h": 64},
+                  {"label": "SPACE", "key": "space",   "x": 1060, "y": 490, "w": 115, "h": 64},
+                  {"label": "SHIFT", "key": "Shift_L", "x": 1060, "y": 415, "w": 115, "h": 64},
+                  {"label": "E",     "key": "e",       "x": 985,  "y": 450, "w": 64,  "h": 64},
+                  {"label": "ESC",   "key": "Escape",  "x": 40,   "y": 40,  "w": 72,  "h": 44},
               ]
-          }
 
-          def load_config():
-              if os.path.exists(CONFIG_FILE):
-                  try:
-                      with open(CONFIG_FILE, "r") as f:
-                          return json.load(f)
-                  except Exception:
-                      pass
-              return json.loads(json.dumps(DEFAULT_CONFIG))
+              def load_buttons():
+                  os.makedirs(os.path.dirname(CFG_PATH), exist_ok=True)
+                  if not os.path.exists(CFG_PATH):
+                      with open(CFG_PATH, "w") as f:
+                          json.dump(DEFAULT_BUTTONS, f, indent=2)
+                      return DEFAULT_BUTTONS
+                  with open(CFG_PATH) as f:
+                      return json.load(f)
 
-          def save_config(cfg):
-              with open(CONFIG_FILE, "w") as f:
-                  json.dump(cfg, f, indent=2)
+              def save_buttons(btns):
+                  os.makedirs(os.path.dirname(CFG_PATH), exist_ok=True)
+                  with open(CFG_PATH, "w") as f:
+                      json.dump(btns, f, indent=2)
 
-          class MobilePadOverlay:
-              def __init__(self, root):
-                  self.root = root
-                  self.cfg = load_config()
-                  self.held_keys = set()
-                  self.drag_x = 0
-                  self.drag_y = 0
+              class OverlayButton(tk.Toplevel):
+                  def __init__(self, master, data, all_btns):
+                      super().__init__(master)
+                      self.data = data
+                      self.all_btns = all_btns
+                      self.overrideredirect(True)
+                      self.attributes("-topmost", True)
+                      self.attributes("-alpha", 0.74)
+                      self.configure(bg="#0f172a")
+                      self.geometry(f"{data['w']}x{data['h']}+{data['x']}+{data['y']}")
 
-                  self.root.overrideredirect(True)
-                  self.root.attributes("-topmost", True)
-                  try:
-                      self.root.attributes("-alpha", 0.85)
-                  except Exception:
-                      pass
-                  self.root.configure(bg="#0f172a")
-
-                  self.container = tk.Frame(
-                      root, bg="#0f172a",
-                      highlightbackground="#38bdf8", highlightthickness=1,
-                      padx=8, pady=8
-                  )
-                  self.container.pack()
-
-                  self.build_buttons()
-                  self.root.geometry(f"+{self.cfg.get('x', 60)}+{self.cfg.get('y', 420)}")
-                  self.root.protocol("WM_DELETE_WINDOW", self.cleanup)
-
-              def build_buttons(self):
-                  for w in self.container.winfo_children():
-                      w.destroy()
-
-                  grip = tk.Label(
-                      self.container, text="⠿\nMOVE",
-                      font=("Inter", 8, "bold"),
-                      fg="#38bdf8", bg="#1e293b",
-                      padx=8, pady=12, cursor="fleur"
-                  )
-                  grip.pack(side="left", fill="y", padx=(0, 6))
-                  grip.bind("<ButtonPress-1>", self.start_drag)
-                  grip.bind("<B1-Motion>", self.on_drag)
-                  grip.bind("<ButtonRelease-1>", self.stop_drag)
-
-                  for btn_data in self.cfg.get("buttons", []):
-                      lbl = btn_data.get("label", "?")
-                      key = btn_data.get("key", "space")
-                      size = max(36, min(160, int(btn_data.get("size", 64))))
-
-                      px_w = max(3, int(size / 13))
-                      px_h = max(1, int(size / 26))
-                      font_sz = max(9, int(size / 5.0))
-
-                      btn = tk.Label(
-                          self.container,
-                          text=lbl,
-                          width=px_w,
-                          height=px_h,
-                          font=("Inter", font_sz, "bold"),
-                          fg="#f8fafc",
-                          bg="#1e293b",
-                          highlightbackground="#334155",
-                          highlightthickness=1,
-                          relief="flat"
+                      self.lbl = tk.Label(
+                          self, text=data["label"], bg="#1e293b", fg="#38bdf8",
+                          font=("Sans", 11, "bold"), relief="ridge", bd=2
                       )
-                      btn.pack(side="left", padx=4)
-                      btn.bind("<ButtonPress-1>", lambda e, k=key, w=btn: self.press_key(k, w))
-                      btn.bind("<ButtonRelease-1>", lambda e, k=key, w=btn: self.release_key(k, w))
-                      btn.bind("<Leave>", lambda e, k=key, w=btn: self.release_key(k, w))
+                      self.lbl.pack(fill="both", expand=True)
 
-              def press_key(self, key, widget):
-                  widget.configure(bg="#38bdf8", fg="#0f172a")
-                  if key not in self.held_keys:
-                      self.held_keys.add(key)
-                      subprocess.Popen(["xdotool", "keydown", key], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                      self.drag_mode = False
+                      self._sx = 0
+                      self._sy = 0
 
-              def release_key(self, key, widget):
-                  widget.configure(bg="#1e293b", fg="#f8fafc")
-                  if key in self.held_keys:
-                      self.held_keys.discard(key)
-                      subprocess.Popen(["xdotool", "keyup", key], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                      self.lbl.bind("<ButtonPress-1>", self.on_press)
+                      self.lbl.bind("<ButtonRelease-1>", self.on_release)
+                      self.lbl.bind("<B1-Motion>", self.on_drag)
+                      self.lbl.bind("<Button-3>", self.toggle_move)
 
-              def start_drag(self, event):
-                  self.drag_x = event.x
-                  self.drag_y = event.y
+                  def toggle_move(self, _e):
+                      self.drag_mode = not self.drag_mode
+                      self.lbl.configure(bg="#7c2d12" if self.drag_mode else "#1e293b")
 
-              def on_drag(self, event):
-                  x = self.root.winfo_x() + event.x - self.drag_x
-                  y = self.root.winfo_y() + event.y - self.drag_y
-                  self.root.geometry(f"+{x}+{y}")
-
-              def stop_drag(self, event):
-                  self.cfg["x"] = self.root.winfo_x()
-                  self.cfg["y"] = self.root.winfo_y()
-                  save_config(self.cfg)
-
-              def cleanup(self):
-                  for k in list(self.held_keys):
-                      subprocess.run(["xdotool", "keyup", k], stderr=subprocess.DEVNULL)
-                  self.root.destroy()
-
-          if __name__ == "__main__":
-              root = tk.Tk()
-              app = MobilePadOverlay(root)
-              try:
-                  root.mainloop()
-              finally:
-                  for k in list(app.held_keys):
-                      subprocess.run(["xdotool", "keyup", k], stderr=subprocess.DEVNULL)
-          EOF
-          chmod +x config/includes.chroot/usr/local/bin/diveos-mobile-pad
-
-          # 9. Build Modern 5-Tab "DiveOS Settings" (Uses diveos-glass-engine for true frosted glass menus!)
-          cat <<'EOF' > config/includes.chroot/usr/local/bin/diveos-settings
-          #!/usr/bin/env python3
-          import os, json, subprocess
-          import tkinter as tk
-          from tkinter import ttk, filedialog
-
-          HOME = os.path.expanduser("~")
-          STATE_FILE = os.path.join(HOME, ".diveos_glass_state")
-          MOBILE_STATE_FILE = os.path.join(HOME, ".diveos_mobile_state")
-          MOBILE_CFG_FILE = os.path.join(HOME, ".diveos_mobile_buttons.json")
-          PREFS_FILE = os.path.join(HOME, ".diveos_prefs.json")
-          TINT2_DIR = os.path.join(HOME, ".config", "tint2")
-          TINT2_CONF = os.path.join(TINT2_DIR, "tint2rc")
-
-          BG_MAIN = "#0b1120"
-          BG_SIDE = "#0f172a"
-          BG_CARD = "#162033"
-          ACCENT = "#38bdf8"
-          TEXT_PRI = "#f8fafc"
-          TEXT_SEC = "#94a3b8"
-          BORDER = "#24324d"
-
-          DEFAULT_MOBILE_CFG = {
-              "x": 60,
-              "y": 420,
-              "buttons": [
-                  {"label": "W", "key": "w", "size": 68},
-                  {"label": "A", "key": "a", "size": 68},
-                  {"label": "S", "key": "s", "size": 68},
-                  {"label": "D", "key": "d", "size": 68},
-                  {"label": "SPACE", "key": "space", "size": 84},
-                  {"label": "SHIFT", "key": "Shift_L", "size": 74},
-                  {"label": "E", "key": "e", "size": 64},
-                  {"label": "ESC", "key": "Escape", "size": 60}
-              ]
-          }
-
-          def load_json(path, default):
-              if os.path.exists(path):
-                  try:
-                      with open(path, "r") as f:
-                          return json.load(f)
-                  except Exception:
-                      pass
-              return json.loads(json.dumps(default))
-
-          def save_json(path, data):
-              with open(path, "w") as f:
-                  json.dump(data, f, indent=2)
-
-          def get_bool(path, default=True):
-              if os.path.exists(path):
-                  with open(path, "r") as f:
-                      return f.read().strip() == "1"
-              return default
-
-          def restart_mobile_pad_if_active():
-              subprocess.run(["pkill", "-f", "diveos-mobile-pad"], stderr=subprocess.DEVNULL)
-              if get_bool(MOBILE_STATE_FILE, False):
-                  subprocess.Popen(["/usr/local/bin/diveos-mobile-pad"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-          class DiveOSSettingsApp:
-              def __init__(self, root):
-                  self.root = root
-                  self.root.title("DiveOS Settings")
-                  self.root.geometry("760x530")
-                  self.root.configure(bg=BG_MAIN)
-                  self.root.resizable(False, False)
-                  self.prefs = load_json(PREFS_FILE, {
-                      "mouse_speed": 1.0,
-                      "timezone": "Europe/Bucharest"
-                  })
-
-                  sidebar = tk.Frame(root, bg=BG_SIDE, width=205, highlightbackground=BORDER, highlightthickness=1)
-                  sidebar.pack(side="left", fill="y")
-                  sidebar.pack_propagate(False)
-
-                  tk.Label(sidebar, text="DiveOS", font=("Inter", 16, "bold"), fg=ACCENT, bg=BG_SIDE).pack(anchor="w", padx=18, pady=(20, 0))
-                  tk.Label(sidebar, text="System Preferences", font=("Inter", 9), fg=TEXT_SEC, bg=BG_SIDE).pack(anchor="w", padx=18, pady=(0, 18))
-
-                  self.nav_buttons = {}
-                  self.pages = {}
-
-                  self.content = tk.Frame(root, bg=BG_MAIN)
-                  self.content.pack(side="left", fill="both", expand=True, padx=20, pady=18)
-
-                  tabs = [
-                      ("personalize", "🎨  Personalization"),
-                      ("mouse", "🖱  Mouse & Display"),
-                      ("time", "🕒  Time & Region"),
-                      ("network", "🌐  Network & Ethernet"),
-                      ("mobile", "🎮  Mobile Buttons")
-                  ]
-                  for key, label in tabs:
-                      btn = tk.Button(
-                          sidebar, text=label, anchor="w", font=("Inter", 10, "bold"),
-                          fg=TEXT_SEC, bg=BG_SIDE, activebackground=BG_CARD, activeforeground=TEXT_PRI,
-                          relief="flat", padx=16, pady=10, command=lambda k=key: self.show_page(k)
-                      )
-                      btn.pack(fill="x", padx=8, pady=2)
-                      self.nav_buttons[key] = btn
-
-                  self.build_personalize_page()
-                  self.build_mouse_page()
-                  self.build_time_page()
-                  self.build_network_page()
-                  self.build_mobile_page()
-
-                  self.show_page("personalize")
-
-              def show_page(self, key):
-                  for k, frame in self.pages.items():
-                      frame.pack_forget()
-                      self.nav_buttons[k].configure(bg=BG_SIDE, fg=TEXT_SEC)
-                  self.pages[key].pack(fill="both", expand=True)
-                  self.nav_buttons[key].configure(bg=BG_CARD, fg=ACCENT)
-
-              def card(self, parent, title, subtitle=""):
-                  c = tk.Frame(parent, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1, padx=16, pady=12)
-                  c.pack(fill="x", pady=6)
-                  tk.Label(c, text=title, font=("Inter", 11, "bold"), fg=TEXT_PRI, bg=BG_CARD).pack(anchor="w")
-                  if subtitle:
-                      tk.Label(c, text=subtitle, font=("Inter", 8), fg=TEXT_SEC, bg=BG_CARD).pack(anchor="w", pady=(1, 6))
-                  return c
-
-              # --- PAGE 1: PERSONALIZATION ---
-              def build_personalize_page(self):
-                  p = tk.Frame(self.content, bg=BG_MAIN)
-                  self.pages["personalize"] = p
-                  tk.Label(p, text="Personalization", font=("Inter", 15, "bold"), fg=TEXT_PRI, bg=BG_MAIN).pack(anchor="w", pady=(0, 8))
-
-                  c1 = self.card(p, "Desktop Wallpaper", "Choose a clean modern theme or load your own PNG/JPG image")
-                  row = tk.Frame(c1, bg=BG_CARD)
-                  row.pack(fill="x", pady=4)
-                  for name, key, col in [
-                      ("Ocean Slate", "cyan", "#38bdf8"),
-                      ("Midnight Indigo", "violet", "#a78bfa"),
-                      ("Nordic Emerald", "emerald", "#34d399"),
-                      ("Obsidian Minimal", "dark", "#64748b")
-                  ]:
-                      tk.Button(
-                          row, text=name, font=("Inter", 9, "bold"), fg="#0b1120", bg=col,
-                          relief="flat", padx=10, pady=5,
-                          command=lambda k=key: subprocess.Popen(["feh", "--bg-fill", f"/usr/share/backgrounds/diveos-{k}.png"])
-                      ).pack(side="left", padx=(0, 6))
-
-                  tk.Button(
-                      c1, text="📁 Browse Custom Wallpaper...", font=("Inter", 9, "bold"),
-                      fg=ACCENT, bg="#1e293b", relief="flat", padx=12, pady=5,
-                      command=self.pick_custom_wallpaper
-                  ).pack(anchor="w", pady=(6, 0))
-
-                  c2 = self.card(p, "Liquid Glass & Dock Style", "Real Kawase frosted blur on menus, dock & windows")
-                  self.glass_var = tk.BooleanVar(value=get_bool(STATE_FILE, True))
-                  tk.Checkbutton(
-                      c2, text="Enable True Frosted Liquid Glass (Menus, Dock & Windows)", variable=self.glass_var,
-                      command=self.apply_glass, font=("Inter", 9, "bold"), fg=ACCENT, bg=BG_CARD,
-                      selectcolor=BG_MAIN, activebackground=BG_CARD, activeforeground=ACCENT
-                  ).pack(anchor="w")
-
-                  dock_row = tk.Frame(c2, bg=BG_CARD)
-                  dock_row.pack(fill="x", pady=(8, 0))
-                  tk.Label(dock_row, text="Dock Position:", font=("Inter", 9), fg=TEXT_SEC, bg=BG_CARD).pack(side="left", padx=(0, 8))
-                  for pos in ["bottom", "top"]:
-                      tk.Button(
-                          dock_row, text=pos.capitalize(), font=("Inter", 9, "bold"), fg=TEXT_PRI, bg="#1e293b",
-                          relief="flat", padx=12, pady=3, command=lambda ps=pos: self.set_dock_pos(ps)
-                      ).pack(side="left", padx=4)
-
-              def pick_custom_wallpaper(self):
-                  path = filedialog.askopenfilename(filetypes=[("Images", "*.png *.jpg *.jpeg *.webp")])
-                  if path:
-                      subprocess.Popen(["feh", "--bg-fill", path])
-
-              def apply_glass(self):
-                  enabled = self.glass_var.get()
-                  with open(STATE_FILE, "w") as f:
-                      f.write("1" if enabled else "0")
-                  subprocess.Popen(["/usr/local/bin/diveos-glass-engine", "on" if enabled else "off"])
-
-                  os.makedirs(TINT2_DIR, exist_ok=True)
-                  src = TINT2_CONF if os.path.exists(TINT2_CONF) else "/etc/xdg/tint2/tint2rc"
-                  if os.path.exists(src):
-                      with open(src, "r") as f:
-                          txt = f.read()
-                      if enabled:
-                          txt = txt.replace("background_color = #0f172a 100", "background_color = #0f172a 72")
+                  def on_press(self, e):
+                      if self.drag_mode:
+                          self._sx, self._sy = e.x, e.y
                       else:
-                          txt = txt.replace("background_color = #0f172a 72", "background_color = #0f172a 100")
-                      with open(TINT2_CONF, "w") as f:
-                          f.write(txt)
-                      subprocess.run(["pkill", "-USR1", "tint2"], stderr=subprocess.DEVNULL)
+                          self.lbl.configure(bg="#0284c7", fg="#ffffff")
+                          subprocess.Popen(["xdotool", "keydown", self.data["key"]])
 
-              def set_dock_pos(self, pos):
-                  os.makedirs(TINT2_DIR, exist_ok=True)
-                  src = TINT2_CONF if os.path.exists(TINT2_CONF) else "/etc/xdg/tint2/tint2rc"
-                  if os.path.exists(src):
-                      with open(src, "r") as f:
-                          txt = f.read()
-                      txt = txt.replace("panel_position = bottom center horizontal", f"panel_position = {pos} center horizontal")
-                      txt = txt.replace("panel_position = top center horizontal", f"panel_position = {pos} center horizontal")
-                      with open(TINT2_CONF, "w") as f:
-                          f.write(txt)
-                      subprocess.run(["pkill", "-USR1", "tint2"], stderr=subprocess.DEVNULL)
+                  def on_drag(self, e):
+                      if self.drag_mode:
+                          nx = self.winfo_x() + e.x - self._sx
+                          ny = self.winfo_y() + e.y - self._sy
+                          self.geometry(f"+{nx}+{ny}")
+                          self.data["x"], self.data["y"] = nx, ny
+                          save_buttons(self.all_btns)
 
-              # --- PAGE 2: MOUSE & DISPLAY ---
-              def build_mouse_page(self):
-                  p = tk.Frame(self.content, bg=BG_MAIN)
-                  self.pages["mouse"] = p
-                  tk.Label(p, text="Mouse & Display", font=("Inter", 15, "bold"), fg=TEXT_PRI, bg=BG_MAIN).pack(anchor="w", pady=(0, 8))
+                  def on_release(self, _e):
+                      if not self.drag_mode:
+                          self.lbl.configure(bg="#1e293b", fg="#38bdf8")
+                          subprocess.Popen(["xdotool", "keyup", self.data["key"]])
 
-                  c1 = self.card(p, "Mouse Sensitivity & Pointer Speed", "Adjust cursor speed across VirtualBox and desktop apps")
-                  self.speed_var = tk.DoubleVar(value=float(self.prefs.get("mouse_speed", 1.0)))
-                  s_row = tk.Frame(c1, bg=BG_CARD)
-                  s_row.pack(fill="x", pady=4)
-                  tk.Scale(
-                      s_row, from_=0.3, to=3.0, resolution=0.1, orient="horizontal", variable=self.speed_var,
-                      bg=BG_CARD, fg=ACCENT, troughcolor=BG_MAIN, highlightthickness=0, length=320
-                  ).pack(side="left")
-                  tk.Button(
-                      s_row, text="Apply Speed", font=("Inter", 9, "bold"), fg="#0b1120", bg=ACCENT,
-                      relief="flat", padx=12, pady=5, command=self.apply_mouse_speed
-                  ).pack(side="right")
+              root = tk.Tk()
+              root.withdraw()
+              buttons = load_buttons()
+              for b in buttons:
+                  OverlayButton(root, b, buttons)
+              root.mainloop()
+              EOF
+              chmod +x config/includes.chroot/usr/local/bin/diveos-mobile-pad
 
-                  c2 = self.card(p, "Display Resolution", "Switch virtual screen size immediately")
-                  r_row = tk.Frame(c2, bg=BG_CARD)
-                  r_row.pack(fill="x", pady=4)
-                  for res in ["1920x1080", "1600x900", "1366x768", "1280x720"]:
-                      tk.Button(
-                          r_row, text=res, font=("Inter", 9, "bold"), fg=TEXT_PRI, bg="#1e293b",
-                          relief="flat", padx=10, pady=5, command=lambda m=res: self.set_res(m)
-                      ).pack(side="left", padx=(0, 6))
+              cat << "EOF" > config/includes.chroot/usr/local/bin/diveos-mobile-toggle
+              #!/bin/bash
+              if pgrep -f "diveos-mobile-pad" >/dev/null; then
+                pkill -f "diveos-mobile-pad"
+              else
+                diveos-mobile-pad &
+              fi
+              EOF
+              chmod +x config/includes.chroot/usr/local/bin/diveos-mobile-toggle
 
-              def apply_mouse_speed(self):
-                  spd = self.speed_var.get()
-                  self.prefs["mouse_speed"] = spd
-                  save_json(PREFS_FILE, self.prefs)
-                  accel = max(1, int(spd * 4))
-                  subprocess.run(["xset", "m", f"{accel}/2", "2"], stderr=subprocess.DEVNULL)
-                  try:
-                      out = subprocess.check_output("xinput list --id-only", shell=True).decode().splitlines()
-                      for dev_id in out:
-                          subprocess.run(
-                              ["xinput", "set-prop", dev_id.strip(), "Coordinate Transformation Matrix",
-                               str(spd), "0", "0", "0", str(spd), "0", "0", "0", "1"],
-                              stderr=subprocess.DEVNULL
-                          )
-                  except Exception:
-                      pass
+              # 13. Full 5-Tab DiveOS Settings App (with Individual Button Resizing Sliders, Liquid Glass Toggle, Clock Format & Ping)
+              cat << "EOF" > config/includes.chroot/usr/local/bin/diveos-settings
+              #!/usr/bin/env python3
+              import json, os, subprocess, tkinter as tk
+              from tkinter import filedialog
 
-              def set_res(self, mode):
-                  out = subprocess.check_output("xrandr | grep ' connected' | awk '{print $1}'", shell=True).decode().strip().splitlines()
-                  if out:
-                      subprocess.Popen(["xrandr", "--output", out[0], "--mode", mode])
+              MOBILE_CFG = os.path.expanduser("~/.config/diveos/mobile_buttons.json")
+              GLASS_CFG  = os.path.expanduser("~/.config/diveos/glass_enabled")
 
-              # --- PAGE 3: TIME, CLOCK & REGION ---
-              def build_time_page(self):
-                  p = tk.Frame(self.content, bg=BG_MAIN)
-                  self.pages["time"] = p
-                  tk.Label(p, text="Time, Clock & Region", font=("Inter", 15, "bold"), fg=TEXT_PRI, bg=BG_MAIN).pack(anchor="w", pady=(0, 8))
+              class DiveOSSettings(tk.Tk):
+                  def __init__(self):
+                      super().__init__()
+                      self.title("DiveOS Settings")
+                      self.geometry("840x560")
+                      self.configure(bg="#0b1120")
 
-                  c1 = self.card(p, "Current System Clock", "Sync automatically over the internet or pick your region")
-                  self.clock_lbl = tk.Label(c1, text="", font=("JetBrains Mono", 14, "bold"), fg=ACCENT, bg=BG_CARD)
-                  self.clock_lbl.pack(anchor="w", pady=4)
-                  self.update_clock_preview()
+                      sidebar = tk.Frame(self, bg="#0f172a", width=200)
+                      sidebar.pack(side="left", fill="y")
+                      sidebar.pack_propagate(False)
 
-                  tk.Button(
-                      c1, text="🔄 Sync Time Now (Auto NTP)", font=("Inter", 9, "bold"), fg="#0b1120", bg="#34d399",
-                      relief="flat", padx=12, pady=5, command=self.sync_ntp
-                  ).pack(anchor="w", pady=(4, 0))
+                      tk.Label(sidebar, text="DiveOS 5.2", fg="#38bdf8", bg="#0f172a", font=("Sans", 16, "bold")).pack(anchor="w", padx=16, pady=(18, 0))
+                      tk.Label(sidebar, text="Control Center", fg="#94a3b8", bg="#0f172a", font=("Sans", 9)).pack(anchor="w", padx=16, pady=(0, 16))
 
-                  c2 = self.card(p, "Region & Time Zone", "Select your time zone to fix wrong clock offsets")
-                  tz_row = tk.Frame(c2, bg=BG_CARD)
-                  tz_row.pack(fill="x", pady=4)
-                  self.tz_var = tk.StringVar(value=self.prefs.get("timezone", "Europe/Bucharest"))
-                  zones = [
-                      "Europe/Bucharest", "Europe/London", "Europe/Berlin", "Europe/Paris",
-                      "America/New_York", "America/Chicago", "America/Los_Angeles", "Asia/Tokyo", "UTC"
-                  ]
-                  tz_menu = ttk.Combobox(tz_row, textvariable=self.tz_var, values=zones, state="readonly", width=26)
-                  tz_menu.pack(side="left", padx=(0, 8))
-                  tk.Button(
-                      tz_row, text="Set Time Zone", font=("Inter", 9, "bold"), fg="#0b1120", bg=ACCENT,
-                      relief="flat", padx=12, pady=4, command=self.apply_timezone
-                  ).pack(side="left")
+                      self.content = tk.Frame(self, bg="#0b1120")
+                      self.content.pack(side="right", fill="both", expand=True, padx=22, pady=18)
 
-                  c3 = self.card(p, "Dock Clock Format", "Choose 24-hour or 12-hour AM/PM time display")
-                  fmt_row = tk.Frame(c3, bg=BG_CARD)
-                  fmt_row.pack(fill="x", pady=2)
-                  tk.Button(fmt_row, text="24-Hour (17:30)", font=("Inter", 9, "bold"), fg=TEXT_PRI, bg="#1e293b",
-                            relief="flat", padx=10, pady=4, command=lambda: self.set_clock_fmt("%H:%M")).pack(side="left", padx=(0, 6))
-                  tk.Button(fmt_row, text="12-Hour (05:30 PM)", font=("Inter", 9, "bold"), fg=TEXT_PRI, bg="#1e293b",
-                            relief="flat", padx=10, pady=4, command=lambda: self.set_clock_fmt("%I:%M %p")).pack(side="left")
-
-              def update_clock_preview(self):
-                  try:
-                      now = subprocess.check_output("date '+%A, %d %b %Y  |  %H:%M:%S (%Z)'", shell=True).decode().strip()
-                  except Exception:
-                      now = "Unavailable"
-                  self.clock_lbl.config(text=now)
-                  self.root.after(1000, self.update_clock_preview)
-
-              def sync_ntp(self):
-                  subprocess.run(["sudo", "timedatectl", "set-ntp", "true"], stderr=subprocess.DEVNULL)
-                  subprocess.run(["sudo", "systemctl", "restart", "systemd-timesyncd"], stderr=subprocess.DEVNULL)
-
-              def apply_timezone(self):
-                  tz = self.tz_var.get()
-                  self.prefs["timezone"] = tz
-                  save_json(PREFS_FILE, self.prefs)
-                  subprocess.run(["sudo", "timedatectl", "set-timezone", tz], stderr=subprocess.DEVNULL)
-                  subprocess.run(["pkill", "-USR1", "tint2"], stderr=subprocess.DEVNULL)
-
-              def set_clock_fmt(self, fmt):
-                  os.makedirs(TINT2_DIR, exist_ok=True)
-                  src = TINT2_CONF if os.path.exists(TINT2_CONF) else "/etc/xdg/tint2/tint2rc"
-                  if os.path.exists(src):
-                      with open(src, "r") as f:
-                          txt = f.read()
-                      for old in ["%H:%M", "%I:%M %p"]:
-                          txt = txt.replace(f"time1_format = {old}", f"time1_format = {fmt}")
-                      with open(TINT2_CONF, "w") as f:
-                          f.write(txt)
-                      subprocess.run(["pkill", "-USR1", "tint2"], stderr=subprocess.DEVNULL)
-
-              # --- PAGE 4: NETWORK & ETHERNET ---
-              def build_network_page(self):
-                  p = tk.Frame(self.content, bg=BG_MAIN)
-                  self.pages["network"] = p
-                  tk.Label(p, text="Network & Ethernet", font=("Inter", 15, "bold"), fg=TEXT_PRI, bg=BG_MAIN).pack(anchor="w", pady=(0, 8))
-
-                  c1 = self.card(p, "Connection Status & IP Address", "Live Ethernet / VirtualBox NAT adapter diagnostics")
-                  self.net_info = tk.Label(c1, text="Checking...", font=("JetBrains Mono", 9), fg="#34d399", bg=BG_CARD, justify="left")
-                  self.net_info.pack(anchor="w", pady=4)
-
-                  btn_row = tk.Frame(c1, bg=BG_CARD)
-                  btn_row.pack(fill="x", pady=(6, 0))
-                  tk.Button(btn_row, text="🔄 Refresh Status", font=("Inter", 9, "bold"), fg=TEXT_PRI, bg="#1e293b",
-                            relief="flat", padx=10, pady=5, command=self.refresh_network).pack(side="left", padx=(0, 6))
-                  tk.Button(btn_row, text="⚡ Reconnect Ethernet (DHCP)", font=("Inter", 9, "bold"), fg="#0b1120", bg=ACCENT,
-                            relief="flat", padx=10, pady=5, command=self.reconnect_ethernet).pack(side="left")
-
-                  c2 = self.card(p, "Fast DNS Preset", "Switch to Cloudflare (1.1.1.1) for faster downloads & browsing")
-                  tk.Button(c2, text="Set Cloudflare 1.1.1.1 DNS", font=("Inter", 9, "bold"), fg="#0b1120", bg="#34d399",
-                            relief="flat", padx=12, pady=5, command=self.set_fast_dns).pack(anchor="w", pady=2)
-
-                  self.refresh_network()
-
-              def refresh_network(self):
-                  try:
-                      devs = subprocess.check_output("nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev", shell=True).decode().strip()
-                      ips = subprocess.check_output("hostname -I", shell=True).decode().strip() or "No IP assigned"
-                      self.net_info.config(text=f"IPv4 Address: {ips}\nInterfaces:\n{devs}")
-                  except Exception as e:
-                      self.net_info.config(text=f"Network status: {e}")
-
-              def reconnect_ethernet(self):
-                  subprocess.run(["sudo", "systemctl", "restart", "NetworkManager"], stderr=subprocess.DEVNULL)
-                  self.root.after(1500, self.refresh_network)
-
-              def set_fast_dns(self):
-                  subprocess.run(["bash", "-c", "echo -e 'nameserver 1.1.1.1\nnameserver 8.8.8.8' | sudo tee /etc/resolv.conf"], stderr=subprocess.DEVNULL)
-                  self.refresh_network()
-
-              # --- PAGE 5: MOBILE BUTTONS ---
-              def build_mobile_page(self):
-                  p = tk.Frame(self.content, bg=BG_MAIN)
-                  self.pages["mobile"] = p
-                  tk.Label(p, text="Mobile Touch Controls", font=("Inter", 15, "bold"), fg=TEXT_PRI, bg=BG_MAIN).pack(anchor="w", pady=(0, 8))
-
-                  c1 = self.card(p, "On-Screen Holdable Keyboard Overlay", "Ideal for controlling games & apps from a phone or tablet")
-                  self.mob_var = tk.BooleanVar(value=get_bool(MOBILE_STATE_FILE, False))
-
-                  self.edit_btn = tk.Button(
-                      c1, text="⚙ Edit Buttons (Add, Delete, Resize & Keys)", font=("Inter", 9, "bold"),
-                      fg="#0b1120", bg=ACCENT, relief="flat", padx=14, pady=6,
-                      command=self.open_mobile_editor
-                  )
-
-                  tk.Checkbutton(
-                      c1, text="Enable Mobile Buttons", variable=self.mob_var,
-                      command=self.toggle_mobile_buttons, font=("Inter", 10, "bold"),
-                      fg=ACCENT, bg=BG_CARD, selectcolor=BG_MAIN,
-                      activebackground=BG_CARD, activeforeground=ACCENT
-                  ).pack(anchor="w")
-
-                  self.update_edit_btn_vis()
-
-              def update_edit_btn_vis(self):
-                  if self.mob_var.get():
-                      self.edit_btn.pack(anchor="w", pady=(8, 2))
-                  else:
-                      self.edit_btn.pack_forget()
-
-              def toggle_mobile_buttons(self):
-                  active = self.mob_var.get()
-                  with open(MOBILE_STATE_FILE, "w") as f:
-                      f.write("1" if active else "0")
-                  self.update_edit_btn_vis()
-                  restart_mobile_pad_if_active()
-
-              def open_mobile_editor(self):
-                  editor = tk.Toplevel(self.root)
-                  editor.title("Edit Mobile Buttons")
-                  editor.geometry("500x480")
-                  editor.configure(bg=BG_MAIN)
-                  editor.resizable(False, False)
-
-                  cfg = load_json(MOBILE_CFG_FILE, DEFAULT_MOBILE_CFG)
-                  tk.Label(editor, text="Customize Mobile Buttons", font=("Inter", 13, "bold"), fg=TEXT_PRI, bg=BG_MAIN).pack(pady=(14, 2))
-                  tk.Label(editor, text="Add/Delete buttons, adjust individual sizes, and bind keyboard keys", font=("Inter", 8), fg=TEXT_SEC, bg=BG_MAIN).pack(pady=(0, 8))
-
-                  outer = tk.Frame(editor, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1)
-                  outer.pack(fill="both", expand=True, padx=16, pady=6)
-                  canvas = tk.Canvas(outer, bg=BG_CARD, highlightthickness=0)
-                  sb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
-                  rows = tk.Frame(canvas, bg=BG_CARD)
-                  rows.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-                  canvas.create_window((0, 0), window=rows, anchor="nw")
-                  canvas.configure(yscrollcommand=sb.set)
-                  canvas.pack(side="left", fill="both", expand=True, padx=6, pady=6)
-                  sb.pack(side="right", fill="y")
-
-                  row_vars = []
-
-                  def rebuild():
-                      for w in rows.winfo_children():
-                          w.destroy()
-                      row_vars.clear()
-                      for idx, b in enumerate(cfg["buttons"]):
-                          r = tk.Frame(rows, bg=BG_CARD)
-                          r.pack(fill="x", pady=3)
-                          lv = tk.StringVar(value=b.get("label", "BTN"))
-                          kv = tk.StringVar(value=b.get("key", "space"))
-                          sv = tk.StringVar(value=str(b.get("size", 64)))
-                          tk.Entry(r, textvariable=lv, width=10, font=("Inter", 9, "bold"), fg=TEXT_PRI, bg=BG_MAIN, insertbackground=ACCENT, relief="flat").pack(side="left", padx=4, ipady=3)
-                          tk.Entry(r, textvariable=kv, width=14, font=("JetBrains Mono", 9), fg=ACCENT, bg=BG_MAIN, insertbackground=ACCENT, relief="flat").pack(side="left", padx=4, ipady=3)
-                          tk.Spinbox(r, from_=36, to=160, increment=4, textvariable=sv, width=6, font=("Inter", 9), fg="#34d399", bg=BG_MAIN, relief="flat").pack(side="left", padx=4, ipady=2)
-                          tk.Button(r, text="Delete", font=("Inter", 8, "bold"), fg="#f87171", bg="#2a1622", relief="flat", padx=8, pady=2,
-                                    command=lambda i=idx: remove_b(i)).pack(side="left", padx=4)
-                          row_vars.append((lv, kv, sv))
-
-                  def sync():
-                      cfg["buttons"] = [
-                          {"label": l.get().strip() or "BTN", "key": k.get().strip() or "space", "size": max(36, min(160, int(s.get() or 64)))}
-                          for l, k, s in row_vars
+                      tabs = [
+                          ("Personalization", self.show_personalization),
+                          ("Mouse & Display", self.show_display),
+                          ("Time & Region", self.show_time),
+                          ("Network & Ethernet", self.show_network),
+                          ("Mobile Buttons", self.show_mobile),
                       ]
+                      for label, cmd in tabs:
+                          tk.Button(
+                              sidebar, text=label, command=cmd, anchor="w",
+                              bg="#1e293b", fg="#f8fafc", activebackground="#0284c7",
+                              relief="flat", padx=12, pady=9, font=("Sans", 10)
+                          ).pack(fill="x", padx=12, pady=4)
 
-                  def remove_b(i):
-                      sync()
-                      cfg["buttons"].pop(i)
-                      rebuild()
+                      self.show_personalization()
 
-                  def add_b():
-                      sync()
-                      cfg["buttons"].append({"label": "F", "key": "f", "size": 68})
-                      rebuild()
+                  def clear(self):
+                      for w in self.content.winfo_children():
+                          w.destroy()
 
-                  def save_apply():
-                      sync()
-                      save_json(MOBILE_CFG_FILE, cfg)
-                      restart_mobile_pad_if_active()
-                      editor.destroy()
+                  def show_personalization(self):
+                      self.clear()
+                      tk.Label(self.content, text="Personalization & Liquid Glass", fg="#f8fafc", bg="#0b1120", font=("Sans", 15, "bold")).pack(anchor="w", pady=(0, 12))
 
-                  rebuild()
-                  bar = tk.Frame(editor, bg=BG_MAIN)
-                  bar.pack(fill="x", padx=16, pady=(4, 14))
-                  tk.Button(bar, text="+ Add Button", font=("Inter", 9, "bold"), fg=ACCENT, bg=BG_CARD, relief="flat", padx=12, pady=6, command=add_b).pack(side="left")
-                  tk.Button(bar, text="Save & Apply", font=("Inter", 9, "bold"), fg="#0b1120", bg=ACCENT, relief="flat", padx=14, pady=6, command=save_apply).pack(side="right")
+                      wp_row = tk.Frame(self.content, bg="#0b1120")
+                      wp_row.pack(anchor="w", pady=4)
+                      for name in ["midnight.png", "aurora.png", "obsidian.png", "sunset.png"]:
+                          path = f"/usr/share/diveos/wallpapers/{name}"
+                          tk.Button(
+                              wp_row, text=name.replace(".png", "").title(),
+                              command=lambda p=path: subprocess.Popen(["feh", "--bg-scale", p]),
+                              bg="#1e293b", fg="#e2e8f0", relief="flat", padx=12, pady=7
+                          ).pack(side="left", padx=(0, 6))
 
-          if __name__ == "__main__":
-              root = tk.Tk()
-              DiveOSSettingsApp(root)
-              root.mainloop()
-          EOF
-          chmod +x config/includes.chroot/usr/local/bin/diveos-settings
+                      tk.Button(
+                          self.content, text="Browse Custom Wallpaper Image...",
+                          command=self.pick_wallpaper, bg="#0284c7", fg="white", relief="flat", padx=14, pady=7
+                      ).pack(anchor="w", pady=(10, 16))
 
-          # 10. Build "DiveOS App Hub" (1-Click Prism Launcher + .deb/.AppImage/.exe Installer)
-          cat <<'EOF' > config/includes.chroot/usr/local/bin/diveos-store
-          #!/usr/bin/env python3
-          import os, subprocess, threading
-          import tkinter as tk
-          from tkinter import filedialog
+                      os.makedirs(os.path.dirname(GLASS_CFG), exist_ok=True)
+                      cur = open(GLASS_CFG).read().strip() if os.path.exists(GLASS_CFG) else "1"
+                      self.glass_var = tk.BooleanVar(value=(cur == "1"))
 
-          BG_MAIN = "#0b1120"
-          BG_CARD = "#162033"
-          ACCENT = "#38bdf8"
-          TEXT_PRI = "#f8fafc"
-          TEXT_SEC = "#94a3b8"
-          BORDER = "#24324d"
-          HOME = os.path.expanduser("~")
+                      def toggle_glass():
+                          with open(GLASS_CFG, "w") as f:
+                              f.write("1" if self.glass_var.get() else "0")
+                          subprocess.Popen(["diveos-glass-engine"])
 
-          class DiveOSAppHub:
-              def __init__(self, root):
-                  self.root = root
-                  self.root.title("DiveOS App Hub & Easy Installer")
-                  self.root.geometry("680x500")
-                  self.root.configure(bg=BG_MAIN)
-                  self.root.resizable(False, False)
+                      tk.Checkbutton(
+                          self.content, text="Enable Liquid Glass Blur & Rounded Corners (Picom)",
+                          variable=self.glass_var, command=toggle_glass,
+                          bg="#0b1120", fg="#38bdf8", selectcolor="#1e293b",
+                          activebackground="#0b1120", font=("Sans", 10, "bold")
+                      ).pack(anchor="w", pady=6)
 
-                  tk.Label(root, text="DiveOS App Hub", font=("Inter", 16, "bold"), fg=TEXT_PRI, bg=BG_MAIN).pack(anchor="w", padx=20, pady=(16, 2))
-                  tk.Label(root, text="1-Click install popular Linux apps or install any .deb, .AppImage, or Windows .exe file", font=("Inter", 9), fg=TEXT_SEC, bg=BG_MAIN).pack(anchor="w", padx=20, pady=(0, 10))
+                  def pick_wallpaper(self):
+                      p = filedialog.askopenfilename(filetypes=[("Images", "*.png *.jpg *.jpeg *.webp")])
+                      if p:
+                          subprocess.Popen(["feh", "--bg-scale", p])
 
-                  file_card = tk.Frame(root, bg=BG_CARD, highlightbackground=ACCENT, highlightthickness=1, padx=16, pady=12)
-                  file_card.pack(fill="x", padx=20, pady=6)
-                  tk.Label(file_card, text="Install Downloaded File (.deb / .AppImage / .exe)", font=("Inter", 11, "bold"), fg=TEXT_PRI, bg=BG_CARD).pack(anchor="w")
-                  tk.Label(file_card, text="Downloaded an app in Firefox? Pick it here to install or launch automatically.", font=("Inter", 8), fg=TEXT_SEC, bg=BG_CARD).pack(anchor="w", pady=(2, 8))
-                  tk.Button(
-                      file_card, text="📂 Select File from Downloads to Install / Run", font=("Inter", 9, "bold"),
-                      fg="#0b1120", bg=ACCENT, relief="flat", padx=14, pady=6, command=self.install_local_file
-                  ).pack(anchor="w")
+                  def show_display(self):
+                      self.clear()
+                      tk.Label(self.content, text="Mouse & Display", fg="#f8fafc", bg="#0b1120", font=("Sans", 15, "bold")).pack(anchor="w", pady=(0, 12))
+                      tk.Label(self.content, text="Pointer Speed Multiplier:", fg="#cbd5e1", bg="#0b1120").pack(anchor="w")
+                      s = tk.Scale(self.content, from_=1, to=8, orient="horizontal", bg="#0b1120", fg="#38bdf8", highlightthickness=0)
+                      s.set(3)
+                      s.pack(fill="x", pady=6)
+                      tk.Button(
+                          self.content, text="Apply Pointer Speed",
+                          command=lambda: subprocess.Popen(["xset", "m", str(s.get()), "1"]),
+                          bg="#0284c7", fg="white", relief="flat", padx=12, pady=6
+                      ).pack(anchor="w", pady=(0, 16))
 
-                  apps = [
-                      ("⛏ Prism Launcher (Minecraft)", "Latest official AppImage + Java 17 ready to play", self.install_prism),
-                      ("🎬 VLC Media Player", "Play any video or audio format smoothly", lambda: self.apt_install("vlc", "VLC Media Player")),
-                      ("📦 GDebi Package GUI", "Double-click .deb installer helper", lambda: self.apt_install("gdebi", "GDebi"))
-                  ]
+                      tk.Label(self.content, text="Screen Resolution:", fg="#cbd5e1", bg="#0b1120").pack(anchor="w", pady=(0, 6))
+                      res_row = tk.Frame(self.content, bg="#0b1120")
+                      res_row.pack(anchor="w")
+                      for res in ["1280x720", "1366x768", "1600x900", "1920x1080"]:
+                          tk.Button(
+                              res_row, text=res,
+                              command=lambda r=res: subprocess.Popen(["xrandr", "-s", r]),
+                              bg="#1e293b", fg="#e2e8f0", relief="flat", padx=12, pady=6
+                          ).pack(side="left", padx=(0, 6))
 
-                  for title, desc, cmd in apps:
-                      c = tk.Frame(root, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1, padx=16, pady=10)
-                      c.pack(fill="x", padx=20, pady=5)
-                      left = tk.Frame(c, bg=BG_CARD)
-                      left.pack(side="left", fill="x", expand=True)
-                      tk.Label(left, text=title, font=("Inter", 10, "bold"), fg=TEXT_PRI, bg=BG_CARD).pack(anchor="w")
-                      tk.Label(left, text=desc, font=("Inter", 8), fg=TEXT_SEC, bg=BG_CARD).pack(anchor="w")
-                      tk.Button(c, text="Install", font=("Inter", 9, "bold"), fg="#0b1120", bg="#34d399",
-                                relief="flat", padx=14, pady=5, command=cmd).pack(side="right")
+                  def show_time(self):
+                      self.clear()
+                      tk.Label(self.content, text="Time, Region & Dock Clock", fg="#f8fafc", bg="#0b1120", font=("Sans", 15, "bold")).pack(anchor="w", pady=(0, 12))
+                      for tz in ["Europe/Bucharest", "Europe/London", "America/New_York", "UTC"]:
+                          tk.Button(
+                              self.content, text=f"Set Timezone: {tz}",
+                              command=lambda z=tz: subprocess.Popen(["sudo", "timedatectl", "set-timezone", z]),
+                              bg="#1e293b", fg="#e2e8f0", relief="flat", padx=12, pady=5
+                          ).pack(anchor="w", pady=2)
 
-                  self.status = tk.Label(root, text="Ready.", font=("JetBrains Mono", 9), fg=ACCENT, bg=BG_MAIN)
-                  self.status.pack(anchor="w", padx=20, pady=(10, 0))
+                      fmt_row = tk.Frame(self.content, bg="#0b1120")
+                      fmt_row.pack(anchor="w", pady=12)
+                      tk.Button(
+                          fmt_row, text="24-Hour Clock",
+                          command=lambda: self.set_clock_fmt("%H:%M"),
+                          bg="#0284c7", fg="white", relief="flat", padx=12, pady=6
+                      ).pack(side="left", padx=(0, 6))
+                      tk.Button(
+                          fmt_row, text="12-Hour AM/PM Clock",
+                          command=lambda: self.set_clock_fmt("%I:%M %p"),
+                          bg="#1e293b", fg="#e2e8f0", relief="flat", padx=12, pady=6
+                      ).pack(side="left")
 
-              def set_status(self, msg):
-                  self.root.after(0, lambda: self.status.config(text=msg))
+                  def set_clock_fmt(self, fmt):
+                      subprocess.call(["sudo", "sed", "-i", f"s|^time1_format = .*|time1_format = {fmt}|", "/etc/xdg/tint2/tint2rc"])
+                      subprocess.Popen(["bash", "-c", "pkill -x tint2; sleep 0.2; tint2 &"])
 
-              def install_prism(self):
-                  def worker():
-                      self.set_status("Downloading Prism Launcher AppImage... please wait...")
-                      app_dir = os.path.join(HOME, "Applications")
-                      os.makedirs(app_dir, exist_ok=True)
-                      dest = os.path.join(app_dir, "PrismLauncher.AppImage")
-                      url = "https://github.com/PrismLauncher/PrismLauncher/releases/download/11.1.1/PrismLauncher-Linux-x86_64.AppImage"
-                      res = subprocess.run(["curl", "-fL", "--retry", "2", "-o", dest, url])
-                      if res.returncode == 0 and os.path.exists(dest):
-                          os.chmod(dest, 0o755)
-                          desktop_file = os.path.join(HOME, "Desktop", "PrismLauncher.desktop")
-                          with open(desktop_file, "w") as f:
-                              f.write(f"[Desktop Entry]\nType=Application\nName=Prism Launcher\nExec={dest}\nIcon=minecraft\nTerminal=false\n")
-                          os.chmod(desktop_file, 0o755)
-                          self.set_status("Prism Launcher installed! Launching now...")
-                          subprocess.Popen([dest], cwd=app_dir)
-                      else:
-                          self.set_status("Download failed. Check Network tab in Settings.")
-                  threading.Thread(target=worker, daemon=True).start()
+                  def show_network(self):
+                      self.clear()
+                      tk.Label(self.content, text="Network & Ethernet Diagnostics", fg="#f8fafc", bg="#0b1120", font=("Sans", 15, "bold")).pack(anchor="w", pady=(0, 10))
+                      out = subprocess.getoutput("ip -br a")
+                      tk.Label(self.content, text=out, fg="#38bdf8", bg="#0f172a", justify="left", font=("Monospace", 10), padx=10, pady=10).pack(fill="x", pady=8)
 
-              def apt_install(self, pkg, label):
-                  def worker():
-                      self.set_status(f"Installing {label}...")
-                      subprocess.run(["sudo", "apt-get", "update"])
-                      res = subprocess.run(["sudo", "apt-get", "install", "-y", pkg])
-                      self.set_status(f"{label} installed!" if res.returncode == 0 else f"Failed to install {label}.")
-                  threading.Thread(target=worker, daemon=True).start()
+                      btn_row = tk.Frame(self.content, bg="#0b1120")
+                      btn_row.pack(anchor="w", pady=6)
+                      tk.Button(
+                          btn_row, text="Reconnect Ethernet / Renew DHCP",
+                          command=self.reconnect_net, bg="#0284c7", fg="white", relief="flat", padx=12, pady=6
+                      ).pack(side="left", padx=(0, 6))
+                      tk.Button(
+                          btn_row, text="Set Cloudflare DNS (1.1.1.1)",
+                          command=lambda: subprocess.Popen(["bash", "-c", "echo nameserver 1.1.1.1 | sudo tee /etc/resolv.conf"]),
+                          bg="#1e293b", fg="#e2e8f0", relief="flat", padx=12, pady=6
+                      ).pack(side="left", padx=(0, 6))
+                      tk.Button(
+                          btn_row, text="Ping Test (1.1.1.1)",
+                          command=self.ping_test, bg="#1e293b", fg="#38bdf8", relief="flat", padx=12, pady=6
+                      ).pack(side="left")
 
-              def install_local_file(self):
-                  path = filedialog.askopenfilename(
-                      initialdir=os.path.join(HOME, "Downloads"),
-                      filetypes=[("Installers & Apps", "*.deb *.AppImage *.appimage *.exe *.msi"), ("All Files", "*.*")]
-                  )
-                  if not path:
-                      return
-                  ext = os.path.splitext(path)[1].lower()
-                  if ext == ".deb":
+                      self.ping_lbl = tk.Label(self.content, text="", fg="#10b981", bg="#0b1120", font=("Monospace", 10))
+                      self.ping_lbl.pack(anchor="w", pady=8)
+
+                  def reconnect_net(self):
+                      subprocess.run(["sudo", "systemctl", "restart", "NetworkManager"], check=False)
+                      subprocess.run(["sudo", "dhclient", "-v"], check=False)
+                      self.show_network()
+
+                  def ping_test(self):
+                      res = subprocess.getoutput("ping -c 2 -W 2 1.1.1.1 | tail -n 2")
+                      self.ping_lbl.config(text=res)
+
+                  def show_mobile(self):
+                      self.clear()
+                      tk.Label(self.content, text="Mobile Touch Controls & Button Resizer", fg="#f8fafc", bg="#0b1120", font=("Sans", 15, "bold")).pack(anchor="w", pady=(0, 6))
+                      tk.Label(self.content, text="Right-click any floating button on screen to drag & reposition it.", fg="#94a3b8", bg="#0b1120").pack(anchor="w", pady=(0, 8))
+
+                      top_row = tk.Frame(self.content, bg="#0b1120")
+                      top_row.pack(fill="x", pady=4)
+                      tk.Button(
+                          top_row, text="Launch Overlay",
+                          command=lambda: subprocess.Popen(["diveos-mobile-pad"]),
+                          bg="#16a34a", fg="white", relief="flat", padx=12, pady=6
+                      ).pack(side="left", padx=(0, 6))
+                      tk.Button(
+                          top_row, text="Close Overlay",
+                          command=lambda: subprocess.Popen(["pkill", "-f", "diveos-mobile-pad"]),
+                          bg="#dc2626", fg="white", relief="flat", padx=12, pady=6
+                      ).pack(side="left")
+
+                      os.makedirs(os.path.dirname(MOBILE_CFG), exist_ok=True)
+                      if not os.path.exists(MOBILE_CFG):
+                          subprocess.Popen(["diveos-mobile-pad"])
+                          self.after(350, self.show_mobile)
+                          return
+
+                      with open(MOBILE_CFG) as f:
+                          btns = json.load(f)
+
+                      add_bar = tk.Frame(self.content, bg="#0f172a", padx=10, pady=8)
+                      add_bar.pack(fill="x", pady=8)
+                      tk.Label(add_bar, text="Label:", fg="#cbd5e1", bg="#0f172a").pack(side="left")
+                      lbl_e = tk.Entry(add_bar, width=7); lbl_e.insert(0, "F"); lbl_e.pack(side="left", padx=4)
+                      tk.Label(add_bar, text="Key:", fg="#cbd5e1", bg="#0f172a").pack(side="left")
+                      key_e = tk.Entry(add_bar, width=9); key_e.insert(0, "f"); key_e.pack(side="left", padx=4)
+
+                      def reload_pad():
+                          with open(MOBILE_CFG, "w") as f:
+                              json.dump(btns, f, indent=2)
+                          if pgrep_pad():
+                              subprocess.Popen(["pkill", "-f", "diveos-mobile-pad"])
+                              self.after(180, lambda: subprocess.Popen(["diveos-mobile-pad"]))
+
+                      def pgrep_pad():
+                          return subprocess.call(["pgrep", "-f", "diveos-mobile-pad"], stdout=subprocess.DEVNULL) == 0
+
+                      def add_btn():
+                          btns.append({"label": lbl_e.get(), "key": key_e.get(), "x": 320, "y": 280, "w": 64, "h": 64})
+                          reload_pad()
+                          self.show_mobile()
+
+                      tk.Button(add_bar, text="+ Add Button", command=add_btn, bg="#0284c7", fg="white", relief="flat", padx=10).pack(side="right")
+
+                      list_frame = tk.Frame(self.content, bg="#0f172a", padx=10, pady=8)
+                      list_frame.pack(fill="both", expand=True)
+
+                      for i, b in enumerate(btns):
+                          row = tk.Frame(list_frame, bg="#0f172a")
+                          row.pack(fill="x", pady=3)
+                          tk.Label(row, text=f"{b['label']} [{b['key']}]", width=14, anchor="w", fg="#38bdf8", bg="#0f172a", font=("Sans", 9, "bold")).pack(side="left")
+
+                          w_scale = tk.Scale(row, from_=40, to=180, orient="horizontal", length=110, showvalue=True, bg="#0f172a", fg="#e2e8f0", highlightthickness=0, label="W")
+                          w_scale.set(b["w"])
+                          w_scale.pack(side="left", padx=4)
+
+                          h_scale = tk.Scale(row, from_=36, to=140, orient="horizontal", length=110, showvalue=True, bg="#0f172a", fg="#e2e8f0", highlightthickness=0, label="H")
+                          h_scale.set(b["h"])
+                          h_scale.pack(side="left", padx=4)
+
+                          def apply_size(idx=i, ws=w_scale, hs=h_scale):
+                              btns[idx]["w"] = ws.get()
+                              btns[idx]["h"] = hs.get()
+                              reload_pad()
+
+                          tk.Button(row, text="Apply", command=apply_size, bg="#1e293b", fg="#38bdf8", relief="flat", padx=8).pack(side="left", padx=4)
+
+                          def del_btn(idx=i):
+                              btns.pop(idx)
+                              reload_pad()
+                              self.show_mobile()
+
+                          tk.Button(row, text="X", command=del_btn, bg="#7f1d1d", fg="white", relief="flat", padx=6).pack(side="right")
+
+              DiveOSSettings().mainloop()
+              EOF
+              chmod +x config/includes.chroot/usr/local/bin/diveos-settings
+
+              # 14. Full DiveOS App Hub & Easy Installer (Auto-Network Check, Prism Launcher, VLC, GDebi, Local Files)
+              cat << "EOF" > config/includes.chroot/usr/local/bin/diveos-store
+              #!/usr/bin/env python3
+              import os, subprocess, threading, tkinter as tk
+              from tkinter import filedialog
+
+              class DiveOSStore(tk.Tk):
+                  def __init__(self):
+                      super().__init__()
+                      self.title("DiveOS App Hub & Easy Installer")
+                      self.geometry("660x450")
+                      self.configure(bg="#0b1120")
+
+                      tk.Label(self, text="DiveOS App Hub", fg="#f8fafc", bg="#0b1120", font=("Sans", 16, "bold")).pack(anchor="w", padx=20, pady=(16, 2))
+                      tk.Label(self, text="1-Click install Linux apps or run any .deb, .AppImage, or Windows .exe file", fg="#94a3b8", bg="#0b1120").pack(anchor="w", padx=20, pady=(0, 12))
+
+                      box = tk.Frame(self, bg="#0f172a", highlightbackground="#0284c7", highlightthickness=1, padx=14, pady=12)
+                      box.pack(fill="x", padx=20, pady=6)
+                      tk.Label(box, text="Install Downloaded File (.deb / .AppImage / .exe / .msi)", fg="#f8fafc", bg="#0f172a", font=("Sans", 11, "bold")).pack(anchor="w")
+                      tk.Button(
+                          box, text="Select File from Downloads to Install / Run",
+                          command=self.install_local_file, bg="#0284c7", fg="white", relief="flat", padx=12, pady=6
+                      ).pack(anchor="w", pady=(8, 0))
+
+                      apps = [
+                          ("Prism Launcher (Minecraft)", "Latest official AppImage + Java 17 ready to play", self.install_prism),
+                          ("VLC Media Player", "Play any video or audio format smoothly", lambda: self.install_apt("vlc", "VLC Media Player")),
+                          ("GDebi Package GUI", "Double-click .deb installer helper", lambda: self.install_apt("gdebi", "GDebi")),
+                      ]
+                      for title, desc, fn in apps:
+                          row = tk.Frame(self, bg="#0f172a", padx=14, pady=10)
+                          row.pack(fill="x", padx=20, pady=4)
+                          left = tk.Frame(row, bg="#0f172a")
+                          left.pack(side="left")
+                          tk.Label(left, text=title, fg="#f8fafc", bg="#0f172a", font=("Sans", 10, "bold")).pack(anchor="w")
+                          tk.Label(left, text=desc, fg="#94a3b8", bg="#0f172a", font=("Sans", 9)).pack(anchor="w")
+                          tk.Button(row, text="Install", command=fn, bg="#10b981", fg="#052e16", font=("Sans", 9, "bold"), relief="flat", padx=14, pady=5).pack(side="right")
+
+                      self.status = tk.Label(self, text="Ready.", fg="#38bdf8", bg="#0b1120", font=("Monospace", 9))
+                      self.status.pack(anchor="w", padx=20, pady=(12, 0))
+
+                  def set_status(self, msg):
+                      self.status.config(text=msg)
+
+                  def ensure_network(self):
+                      rc = subprocess.call(["ping", "-c", "1", "-W", "2", "1.1.1.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                      if rc != 0:
+                          subprocess.call(["sudo", "dhclient", "-v"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                          rc = subprocess.call(["ping", "-c", "1", "-W", "2", "1.1.1.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                      return rc == 0
+
+                  def install_apt(self, pkg, label):
                       def worker():
-                          self.set_status(f"Installing {os.path.basename(path)}...")
-                          subprocess.run(["sudo", "apt-get", "update"])
-                          res = subprocess.run(["sudo", "apt-get", "install", "-y", path])
-                          self.set_status("Package installed successfully!" if res.returncode == 0 else "Install failed.")
+                          self.set_status(f"Checking internet connection for {label}...")
+                          if not self.ensure_network():
+                              self.set_status("No internet connection. Check VirtualBox NAT adapter.")
+                              return
+                          self.set_status(f"Updating package index & installing {label}...")
+                          subprocess.call(["sudo", "apt-get", "update"])
+                          rc = subprocess.call(["sudo", "apt-get", "install", "-y", pkg])
+                          self.set_status(f"{label} installed successfully!" if rc == 0 else f"Failed to install {label}.")
                       threading.Thread(target=worker, daemon=True).start()
-                  elif ext == ".appimage":
-                      os.chmod(path, 0o755)
-                      self.set_status(f"Launching {os.path.basename(path)}...")
-                      subprocess.Popen([path], cwd=os.path.dirname(path))
-                  elif ext in [".exe", ".msi"]:
-                      self.set_status(f"Launching Windows app with WineHQ: {os.path.basename(path)}...")
-                      cmd = ["wine", "msiexec", "/i", path] if ext == ".msi" else ["wine", path]
-                      subprocess.Popen(cmd, cwd=os.path.dirname(path))
-                  else:
-                      subprocess.Popen(["xdg-open", path])
 
-          if __name__ == "__main__":
-              root = tk.Tk()
-              DiveOSAppHub(root)
-              root.mainloop()
-          EOF
-          chmod +x config/includes.chroot/usr/local/bin/diveos-store
+                  def install_prism(self):
+                      def worker():
+                          self.set_status("Checking internet connection for Prism Launcher...")
+                          if not self.ensure_network():
+                              self.set_status("No internet connection. Check VirtualBox NAT adapter.")
+                              return
+                          self.set_status("Downloading Prism Launcher AppImage...")
+                          os.makedirs(os.path.expanduser("~/Applications"), exist_ok=True)
+                          dest = os.path.expanduser("~/Applications/PrismLauncher.AppImage")
+                          cmd = (
+                              "URL=$(curl -s https://api.github.com/repos/PrismLauncher/PrismLauncher/releases/latest "
+                              "| grep browser_download_url | grep -i 'x86_64.AppImage\"' | head -n 1 | cut -d '\"' -f 4); "
+                              f"curl -fL \"$URL\" -o \"{dest}\" && chmod +x \"{dest}\""
+                          )
+                          rc = subprocess.call(["bash", "-c", cmd])
+                          if rc == 0 and os.path.exists(dest) and os.path.getsize(dest) > 1000000:
+                              os.makedirs(os.path.expanduser("~/.local/share/applications"), exist_ok=True)
+                              with open(os.path.expanduser("~/.local/share/applications/prismlauncher.desktop"), "w") as f:
+                                  f.write(f"[Desktop Entry]\nName=Prism Launcher\nExec={dest} --appimage-extract-and-run\nType=Application\nCategories=Game;\n")
+                              self.set_status("Prism Launcher installed! Launching now...")
+                              subprocess.Popen([dest, "--appimage-extract-and-run"])
+                          else:
+                              self.set_status("Prism Launcher download failed. Check network.")
+                      threading.Thread(target=worker, daemon=True).start()
 
-          # 11. Clean Modern File Manager (diveos-files)
-          cat <<'EOF' > config/includes.chroot/usr/local/bin/diveos-files
-          #!/usr/bin/env python3
-          import os, sys, shutil, subprocess
-          import tkinter as tk
-          from tkinter import ttk, simpledialog, messagebox
+                  def install_local_file(self):
+                      p = filedialog.askopenfilename(initialdir=os.path.expanduser("~/Downloads"))
+                      if not p:
+                          return
+                      if p.endswith(".deb"):
+                          subprocess.Popen(["lxterminal", "-e", f"sudo apt-get update && sudo apt-get install -y '{p}'; read -p 'Done. Press Enter...'"])
+                      elif p.endswith(".AppImage"):
+                          os.chmod(p, 0o755)
+                          subprocess.Popen([p, "--appimage-extract-and-run"])
+                      elif p.lower().endswith((".exe", ".msi")):
+                          subprocess.Popen(["wine", p])
 
-          HOME = os.path.expanduser("~")
-          START_DIR = sys.argv[1] if len(sys.argv) > 1 and os.path.isdir(sys.argv[1]) else HOME
+              DiveOSStore().mainloop()
+              EOF
+              chmod +x config/includes.chroot/usr/local/bin/diveos-store
 
-          class DiveOSFileManager:
-              def __init__(self, root):
-                  self.root = root
-                  self.root.title("DiveOS Files")
-                  self.root.geometry("820x520")
-                  self.root.configure(bg="#0b1120")
-                  self.current_path = os.path.abspath(START_DIR)
+              # 15. Desktop Launchers, Desktop Shortcuts & MIME File Associations (.exe / .msi / .deb)
+              mkdir -p config/includes.chroot/usr/share/applications
+              cat << "EOF" > config/includes.chroot/usr/share/applications/diveos-settings.desktop
+              [Desktop Entry]
+              Name=DiveOS Settings
+              Exec=diveos-settings
+              Icon=/usr/share/diveos/icons/settings.png
+              Type=Application
+              Categories=Settings;
+              EOF
 
-                  top_bar = tk.Frame(root, bg="#162033", highlightbackground="#24324d", highlightthickness=1, padx=8, pady=6)
-                  top_bar.pack(fill="x", padx=12, pady=(12, 6))
+              cat << "EOF" > config/includes.chroot/usr/share/applications/diveos-store.desktop
+              [Desktop Entry]
+              Name=DiveOS App Hub
+              Exec=diveos-store
+              Icon=/usr/share/diveos/icons/store.png
+              Type=Application
+              Categories=System;
+              EOF
 
-                  tk.Button(top_bar, text="⬆ Up", command=self.go_up, font=("Inter", 9, "bold"),
-                            fg="#0b1120", bg="#38bdf8", relief="flat", padx=10, pady=2).pack(side="left", padx=(0, 8))
+              cat << "EOF" > config/includes.chroot/usr/share/applications/diveos-wine.desktop
+              [Desktop Entry]
+              Name=Wine Windows Program Loader
+              Exec=wine %f
+              MimeType=application/x-ms-dos-executable;application/x-msi;application/x-msdownload;
+              NoDisplay=true
+              Type=Application
+              EOF
 
-                  self.path_var = tk.StringVar(value=self.current_path)
-                  path_entry = tk.Entry(top_bar, textvariable=self.path_var, font=("JetBrains Mono", 9),
-                                        fg="#f8fafc", bg="#0b1120", insertbackground="#38bdf8", relief="flat")
-                  path_entry.pack(side="left", fill="x", expand=True, ipady=4, padx=4)
-                  path_entry.bind("<Return>", lambda e: self.navigate(self.path_var.get()))
+              cp config/includes.chroot/usr/share/applications/diveos-settings.desktop config/includes.chroot/etc/skel/Desktop/
+              cp config/includes.chroot/usr/share/applications/diveos-store.desktop config/includes.chroot/etc/skel/Desktop/
 
-                  tk.Button(top_bar, text="Go", command=lambda: self.navigate(self.path_var.get()),
-                            font=("Inter", 9, "bold"), fg="#38bdf8", bg="#1e293b", relief="flat", padx=10, pady=2).pack(side="left")
+              cat << "EOF" > config/includes.chroot/etc/skel/.config/mimeapps.list
+              [Default Applications]
+              application/x-ms-dos-executable=diveos-wine.desktop
+              application/x-msi=diveos-wine.desktop
+              application/x-msdownload=diveos-wine.desktop
+              application/vnd.debian.binary-package=gdebi.desktop
+              EOF
 
-                  act_bar = tk.Frame(root, bg="#0b1120", padx=12, pady=2)
-                  act_bar.pack(fill="x")
-                  for label, cmd in [
-                      ("+ New Folder", self.new_folder),
-                      ("Make Executable", self.make_exec),
-                      ("Install .deb", self.install_selected_deb),
-                      ("Delete", self.delete_item),
-                      ("Terminal Here", self.open_terminal)
-                  ]:
-                      tk.Button(act_bar, text=label, command=cmd, font=("Inter", 8, "bold"),
-                                fg="#38bdf8", bg="#162033", activebackground="#1e293b", activeforeground="#f8fafc",
-                                relief="flat", padx=10, pady=4).pack(side="left", padx=(0, 6))
+              # 16. Openbox Autostart (User Ownership, Clean Firefox Profile, Network DHCP, Glass, Dock, Silent Wine)
+              cat << "EOF" > config/includes.chroot/etc/skel/.config/openbox/autostart
+              # Ensure user home ownership & clean Firefox profile locks
+              sudo chown -R user:user /home/user 2>/dev/null || true
+              rm -rf /home/user/.mozilla/firefox/*.default*/.parentlock 2>/dev/null || true
+              chmod +x /home/user/Desktop/*.desktop 2>/dev/null || true
 
-                  main_frame = tk.Frame(root, bg="#0b1120")
-                  main_frame.pack(fill="both", expand=True, padx=12, pady=8)
+              # Ensure Ethernet is up & obtains DHCP lease immediately
+              (
+                sudo systemctl start NetworkManager 2>/dev/null || true
+                for iface in $(ls /sys/class/net | grep -v lo); do
+                  sudo ip link set "$iface" up 2>/dev/null || true
+                done
+                sudo dhclient -nw 2>/dev/null || true
+              ) &
 
-                  sidebar = tk.Frame(main_frame, bg="#0f172a", highlightbackground="#24324d", highlightthickness=1, width=175, padx=8, pady=10)
-                  sidebar.pack(side="left", fill="y", padx=(0, 8))
-                  sidebar.pack_propagate(False)
+              # Generate assets if missing & apply wallpaper
+              [ -f /usr/share/diveos/wallpapers/midnight.png ] || sudo diveos-gen-assets
+              feh --bg-scale /usr/share/diveos/wallpapers/midnight.png &
 
-                  tk.Label(sidebar, text="PLACES", font=("Inter", 8, "bold"), fg="#64748b", bg="#0f172a").pack(anchor="w", pady=(0, 6))
+              # Start Liquid Glass Compositor & Rounded Dock
+              diveos-glass-engine &
+              tint2 &
 
-                  for name, target in [
-                      ("🏠 Home", HOME),
-                      ("⬇ Downloads", os.path.join(HOME, "Downloads")),
-                      ("🖥 Desktop", os.path.join(HOME, "Desktop")),
-                      ("📦 Applications", os.path.join(HOME, "Applications")),
-                      ("🪟 Windows C:\\", os.path.join(HOME, ".wine", "drive_c")),
-                      ("💾 System Root /", "/")
-                  ]:
-                      tk.Button(sidebar, text=name, anchor="w", command=lambda p=target: self.navigate(p),
-                                font=("Inter", 9), fg="#f8fafc", bg="#0f172a",
-                                activebackground="#1e293b", activeforeground="#38bdf8",
-                                relief="flat", padx=6, pady=5).pack(fill="x", pady=1)
+              # Silently initialize Wine prefix without Mono/Gecko installer popups
+              WINEDLLOVERRIDES="mscoree,mshtml=" wineboot -u >/dev/null 2>&1 &
+              EOF
 
-                  list_frame = tk.Frame(main_frame, bg="#162033", highlightbackground="#24324d", highlightthickness=1)
-                  list_frame.pack(side="left", fill="both", expand=True)
+              # 17. Chroot Finalization Hook
+              cat << "EOF" > config/hooks/normal/0200-diveos-finalize.hook.chroot
+              #!/bin/bash
+              set -e
+              systemctl enable NetworkManager || true
+              systemctl enable lightdm || true
+              ln -sf /usr/share/zoneinfo/Europe/Bucharest /etc/localtime
+              echo "Europe/Bucharest" > /etc/timezone
+              /usr/local/bin/diveos-gen-assets
+              rm -rf /etc/skel/.mozilla /etc/skel/.cache
+              chown -R 1000:1000 /etc/skel
+              EOF
+              chmod +x config/hooks/normal/0200-diveos-finalize.hook.chroot
 
-                  style = ttk.Style()
-                  style.theme_use("clam")
-                  style.configure("Dive.Treeview", background="#0f172a", foreground="#f8fafc", fieldbackground="#0f172a",
-                                  rowheight=28, font=("Inter", 9), borderwidth=0)
-                  style.configure("Dive.Treeview.Heading", background="#162033", foreground="#38bdf8",
-                                  font=("Inter", 9, "bold"), relief="flat")
-                  style.map("Dive.Treeview", background=[("selected", "#1e3a5f")], foreground=[("selected", "#38bdf8")])
+              lb build
 
-                  self.tree = ttk.Treeview(list_frame, columns=("type", "size"), style="Dive.Treeview", selectmode="browse")
-                  self.tree.heading("#0", text="Name", anchor="w")
-                  self.tree.heading("type", text="Type", anchor="w")
-                  self.tree.heading("size", text="Size", anchor="e")
-                  self.tree.column("#0", width=410)
-                  self.tree.column("type", width=115)
-                  self.tree.column("size", width=90, anchor="e")
-                  self.tree.pack(side="left", fill="both", expand=True)
+              ISO_FILE=$(ls -1 *.iso | head -n 1)
+              cp "$ISO_FILE" /workspace/DiveOS-amd64.hybrid.iso
+              ls -lh /workspace/DiveOS-amd64.hybrid.iso
+          '
 
-                  scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.tree.yview)
-                  scroll.pack(side="right", fill="y")
-                  self.tree.configure(yscrollcommand=scroll.set)
-                  self.tree.bind("<Double-1>", self.on_double_click)
-
-                  self.status = tk.Label(root, text="", font=("Inter", 8), fg="#94a3b8", bg="#0b1120", anchor="w")
-                  self.status.pack(fill="x", padx=14, pady=(0, 8))
-                  self.refresh()
-
-              def format_size(self, size):
-                  for unit in ["B", "KB", "MB", "GB"]:
-                      if size < 1024:
-                          return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
-                      size /= 1024
-                  return f"{size:.1f} TB"
-
-              def navigate(self, path):
-                  if not os.path.exists(path):
-                      os.makedirs(path, exist_ok=True)
-                  if os.path.isdir(path):
-                      self.current_path = os.path.abspath(path)
-                      self.path_var.set(self.current_path)
-                      self.refresh()
-
-              def go_up(self):
-                  parent = os.path.dirname(self.current_path)
-                  if parent and parent != self.current_path:
-                      self.navigate(parent)
-
-              def refresh(self):
-                  for item in self.tree.get_children():
-                      self.tree.delete(item)
-                  try:
-                      entries = os.listdir(self.current_path)
-                  except PermissionError:
-                      self.status.config(text="Access denied.")
-                      return
-
-                  dirs = sorted([e for e in entries if os.path.isdir(os.path.join(self.current_path, e)) and not e.startswith(".")], key=str.lower)
-                  files = sorted([e for e in entries if not os.path.isdir(os.path.join(self.current_path, e)) and not e.startswith(".")], key=str.lower)
-
-                  for d in dirs:
-                      self.tree.insert("", "end", iid=os.path.join(self.current_path, d), text=f"📁  {d}", values=("Folder", "--"))
-
-                  for f in files:
-                      full = os.path.join(self.current_path, f)
-                      ext = os.path.splitext(f)[1].lower()
-                      icon = "🪟" if ext == ".exe" else ("📦" if ext in [".appimage", ".deb", ".zip", ".tar", ".gz"] else "📄")
-                      ftype = "Windows EXE" if ext == ".exe" else ("Debian Package" if ext == ".deb" else (ext[1:].upper() + " File" if ext else "File"))
-                      try:
-                          sz = self.format_size(os.path.getsize(full))
-                      except OSError:
-                          sz = "--"
-                      self.tree.insert("", "end", iid=full, text=f"{icon}  {f}", values=(ftype, sz))
-
-                  self.status.config(text=f"{len(dirs)} folders, {len(files)} files  |  {self.current_path}")
-
-              def on_double_click(self, event):
-                  sel = self.tree.selection()
-                  if not sel:
-                      return
-                  target = sel[0]
-                  if os.path.isdir(target):
-                      self.navigate(target)
-                  else:
-                      ext = os.path.splitext(target)[1].lower()
-                      if ext == ".exe":
-                          subprocess.Popen(["wine", target], cwd=os.path.dirname(target))
-                      elif ext == ".appimage":
-                          os.chmod(target, 0o755)
-                          subprocess.Popen([target], cwd=os.path.dirname(target))
-                      elif ext == ".deb":
-                          self.install_selected_deb()
-                      else:
-                          subprocess.Popen(["xdg-open", target])
-
-              def install_selected_deb(self):
-                  sel = self.tree.selection()
-                  if sel and sel[0].endswith(".deb"):
-                      subprocess.Popen(["lxterminal", "-e", f"sudo apt-get update && sudo apt-get install -y '{sel[0]}'; read -p 'Done! Press Enter...'"])
-
-              def new_folder(self):
-                  name = simpledialog.askstring("New Folder", "Folder name:", parent=self.root)
-                  if name:
-                      os.makedirs(os.path.join(self.current_path, name), exist_ok=True)
-                      self.refresh()
-
-              def make_exec(self):
-                  sel = self.tree.selection()
-                  if sel and os.path.isfile(sel[0]):
-                      os.chmod(sel[0], 0o755)
-                      self.status.config(text=f"Executable enabled: {os.path.basename(sel[0])}")
-
-              def delete_item(self):
-                  sel = self.tree.selection()
-                  if not sel:
-                      return
-                  target = sel[0]
-                  if messagebox.askyesno("Confirm Delete", f"Delete '{os.path.basename(target)}'?"):
-                      if os.path.isdir(target):
-                          shutil.rmtree(target)
-                      else:
-                          os.remove(target)
-                      self.refresh()
-
-              def open_terminal(self):
-                  subprocess.Popen(["lxterminal", f"--working-directory={self.current_path}"])
-
-          if __name__ == "__main__":
-              root = tk.Tk()
-              DiveOSFileManager(root)
-              root.mainloop()
-          EOF
-          chmod +x config/includes.chroot/usr/local/bin/diveos-files
-
-          # 12. Desktop Launchers
-          mkdir -p config/includes.chroot/usr/share/applications
-          cat <<EOF > config/includes.chroot/usr/share/applications/diveos-settings.desktop
-          [Desktop Entry]
-          Type=Application
-          Name=DiveOS Settings
-          Comment=Personalization, Mouse, Time, Network & Mobile Controls
-          Exec=/usr/local/bin/diveos-settings
-          Icon=preferences-system
-          Categories=Settings;
-          EOF
-
-          cat <<EOF > config/includes.chroot/usr/share/applications/diveos-files.desktop
-          [Desktop Entry]
-          Type=Application
-          Name=DiveOS Files
-          Comment=Clean File Explorer
-          Exec=/usr/local/bin/diveos-files
-          Icon=system-file-manager
-          Categories=System;FileManager;
-          EOF
-
-          cat <<EOF > config/includes.chroot/usr/share/applications/diveos-store.desktop
-          [Desktop Entry]
-          Type=Application
-          Name=DiveOS App Hub
-          Comment=1-Click Prism Launcher & Software Installer
-          Exec=/usr/local/bin/diveos-store
-          Icon=system-software-install
-          Categories=System;
-          EOF
-
-          cat <<EOF > config/includes.chroot/usr/share/applications/wine-exe.desktop
-          [Desktop Entry]
-          Type=Application
-          Name=DiveOS Windows App Runner
-          Exec=wine %f
-          MimeType=application/x-ms-dos-executable;application/x-msdownload;application/x-executable;
-          Icon=wine
-          NoDisplay=false
-          EOF
-
-          mkdir -p config/includes.chroot/etc/xdg
-          cat <<EOF > config/includes.chroot/etc/xdg/mimeapps.list
-          [Default Applications]
-          inode/directory=diveos-files.desktop
-          application/x-ms-dos-executable=wine-exe.desktop
-          application/x-msdownload=wine-exe.desktop
-          EOF
-
-          # 13. Clean Modern Window & Menu Theme ("DiveOS-Modern")
-          mkdir -p config/includes.chroot/usr/share/themes/DiveOS-Modern/openbox-3
-          cat <<EOF > config/includes.chroot/usr/share/themes/DiveOS-Modern/openbox-3/themerc
-          window.active.title.bg: flat solid
-          window.active.title.bg.color: #162033
-          window.active.label.text.color: #f8fafc
-          window.active.button.unpressed.image.color: #38bdf8
-          window.active.button.hover.image.color: #ffffff
-          window.active.border.color: #24324d
-
-          window.inactive.title.bg: flat solid
-          window.inactive.title.bg.color: #0f172a
-          window.inactive.label.text.color: #64748b
-          window.inactive.button.unpressed.image.color: #64748b
-          window.inactive.border.color: #1e293b
-
-          menu.border.width: 1
-          menu.border.color: #38bdf8
-          menu.title.bg: flat solid
-          menu.title.bg.color: #162033
-          menu.title.text.color: #38bdf8
-          menu.title.text.justify: left
-
-          menu.items.bg: flat solid
-          menu.items.bg.color: #0f172a
-          menu.items.text.color: #f8fafc
-          menu.items.active.bg: flat solid
-          menu.items.active.bg.color: #1e3a5f
-          menu.items.active.text.color: #38bdf8
-          menu.separator.color: #24324d
-          menu.separator.width: 1
-          menu.separator.padding.width: 8
-          menu.separator.padding.height: 4
-
-          border.width: 1
-          padding.width: 12
-          padding.height: 8
-          window.label.text.justify: left
-          EOF
-
-          # 14. Openbox Config & Right-Click Menu
-          mkdir -p config/includes.chroot/etc/xdg/openbox
-          cat <<EOF > config/includes.chroot/etc/xdg/openbox/rc.xml
-          <?xml version="1.0" encoding="UTF-8"?>
-          <openbox_config xmlns="http://openbox.org/3.4/rc">
-            <theme>
-              <name>DiveOS-Modern</name>
-              <titleLayout>LIMC</titleLayout>
-              <font place="ActiveWindow"><name>Inter</name><size>10</size><weight>Bold</weight></font>
-              <font place="InactiveWindow"><name>Inter</name><size>10</size></font>
-              <font place="MenuHeader"><name>Inter</name><size>9</size><weight>Bold</weight></font>
-              <font place="MenuItem"><name>Inter</name><size>10</size></font>
-            </theme>
-          </openbox_config>
-          EOF
-
-          cat <<EOF > config/includes.chroot/etc/xdg/openbox/menu.xml
-          <?xml version="1.0" encoding="UTF-8"?>
-          <openbox_menu xmlns="http://openbox.org/3.4/rc">
-            <menu id="root-menu" label="DiveOS 5.1">
-              <item label="DiveOS App Hub (Install Software)"><action name="Execute"><command>diveos-store</command></action></item>
-              <item label="DiveOS Files"><action name="Execute"><command>diveos-files</command></action></item>
-              <item label="DiveOS Settings"><action name="Execute"><command>diveos-settings</command></action></item>
-              <separator />
-              <item label="Web Browser (Firefox)"><action name="Execute"><command>firefox-esr</command></action></item>
-              <item label="Terminal"><action name="Execute"><command>lxterminal</command></action></item>
-              <separator />
-              <item label="Reboot"><action name="Execute"><command>systemctl reboot</command></action></item>
-              <item label="Shut Down"><action name="Execute"><command>systemctl poweroff</command></action></item>
-            </menu>
-          </openbox_menu>
-          EOF
-
-          # 15. Autostart (Starts True Liquid Glass Engine + Wine init + Dock + Settings)
-          cat <<EOF > config/includes.chroot/etc/xdg/openbox/autostart
-          mkdir -p ~/Downloads ~/Documents ~/Desktop ~/Applications
-          feh --bg-fill /usr/share/backgrounds/diveos-cyan.png &
-          WINEDEBUG=-all wineboot --init &
-          /usr/local/bin/diveos-glass-engine on &
-          tint2 &
-          diveos-settings &
-          EOF
-
-          # 16. Clean Frosted Rounded Dock (tint2)
-          mkdir -p config/includes.chroot/etc/xdg/tint2
-          cat <<EOF > config/includes.chroot/etc/xdg/tint2/tint2rc
-          rounded = 14
-          border_width = 1
-          background_color = #0f172a 72
-          border_color = #38bdf8 85
-
-          panel_items = LTSC
-          panel_size = 76% 48
-          panel_margin = 0 12
-          panel_padding = 14 6 14
-          panel_position = bottom center horizontal
-          panel_layer = top
-          panel_background_id = 1
-
-          launcher_padding = 12 4 14
-          launcher_icon_size = 30
-          launcher_icon_theme = Papirus-Dark
-          launcher_item_app = /usr/share/applications/diveos-files.desktop
-          launcher_item_app = /usr/share/applications/diveos-store.desktop
-          launcher_item_app = /usr/share/applications/diveos-settings.desktop
-          launcher_item_app = /usr/share/applications/firefox-esr.desktop
-          launcher_item_app = /usr/share/applications/lxterminal.desktop
-
-          taskbar_mode = single_desktop
-          taskbar_padding = 8 2 8
-          task_font = Inter 9
-          task_font_color = #f8fafc 100
-          task_active_font_color = #38bdf8 100
-
-          time1_format = %H:%M
-          time2_format = %d %b
-          time1_font = Inter Bold 10
-          time2_font = Inter 8
-          clock_font_color = #f8fafc 100
-          EOF
-
-          # 17. Generate 4 Clean Wallpapers
-          cat <<'EOF' > config/hooks/normal/0990-diveos-wallpapers.hook.chroot
-          #!/bin/sh
-          mkdir -p /usr/share/backgrounds
-          convert -size 1920x1080 radial-gradient:#1e3a5f-#090d16 /usr/share/backgrounds/diveos-cyan.png
-          convert -size 1920x1080 radial-gradient:#312e81-#090a14 /usr/share/backgrounds/diveos-violet.png
-          convert -size 1920x1080 radial-gradient:#064e3b-#070d0c /usr/share/backgrounds/diveos-emerald.png
-          convert -size 1920x1080 radial-gradient:#1e293b-#060911 /usr/share/backgrounds/diveos-dark.png
-          EOF
-          chmod +x config/hooks/normal/0990-diveos-wallpapers.hook.chroot
-
-      - name: Build Bootable ISO
-        run: |
-          cd /diveos-build
-          lb build
-          mv *.iso "$GITHUB_WORKSPACE/DiveOS-amd64.hybrid.iso"
-
-      - name: Publish DiveOS ISO to Releases
+      - name: Upload DiveOS 5.2 Full ISO to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v5.1-latest
-          name: DiveOS 5.1 ISO
+          tag_name: v5.2-latest
+          name: DiveOS 5.2 Full ISO
           files: DiveOS-amd64.hybrid.iso
