@@ -18,7 +18,7 @@ jobs:
           apt-get update
           apt-get install -y live-build
 
-      - name: Configure DiveOS 4.2 Turbo + Custom Mobile Buttons Edition
+      - name: Configure DiveOS 4.3 Instant Auto-Login + Mobile Buttons Edition
         run: |
           mkdir -p /diveos-build
           cd /diveos-build
@@ -31,12 +31,16 @@ jobs:
             --compression xz \
             --iso-application "DiveOS" \
             --iso-volume "DiveOS" \
-            --bootappend-live "boot=live components hostname=diveos username=user quiet splash" \
+            --bootappend-live "boot=live components hostname=diveos username=user noprompt quiet splash" \
             --archive-areas "main contrib non-free-firmware"
 
-          # 1. Lean, high-speed core packages + xdotool (for Mobile Buttons press & hold) + zram
+          # 1. Core packages + live-config (required for passwordless auto-login!) + xdotool + zram
           mkdir -p config/package-lists
           cat <<EOF > config/package-lists/diveos.list.chroot
+          live-boot
+          live-config
+          live-config-systemd
+          sudo
           xorg
           xserver-xorg-video-vmware
           xserver-xorg-video-vesa
@@ -66,8 +70,19 @@ jobs:
           unzip
           EOF
 
-          # 2. Enable 32-bit (i386) multiarch for 32-bit Windows .exe compatibility
+          # 2. Pre-create user & enable passwordless sudo + 32-bit Wine multiarch
           mkdir -p config/hooks/normal
+          cat <<'EOF' > config/hooks/normal/0050-setup-live-user.hook.chroot
+          #!/bin/sh
+          if ! id -u user >/dev/null 2>&1; then
+            useradd -m -s /bin/bash -G sudo,audio,video,plugdev,netdev user
+          fi
+          echo "user:live" | chpasswd
+          echo "user ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/diveos-user
+          chmod 0440 /etc/sudoers.d/diveos-user
+          EOF
+          chmod +x config/hooks/normal/0050-setup-live-user.hook.chroot
+
           cat <<'EOF' > config/hooks/normal/0100-enable-wine32.hook.chroot
           #!/bin/sh
           dpkg --add-architecture i386
@@ -78,7 +93,7 @@ jobs:
           EOF
           chmod +x config/hooks/normal/0100-enable-wine32.hook.chroot
 
-          # 3. Configure ZRAM compressed RAM swap for faster multitasking
+          # 3. Configure ZRAM compressed RAM swap
           mkdir -p config/includes.chroot/etc/default
           cat <<EOF > config/includes.chroot/etc/default/zramswap
           ALGO=lz4
@@ -86,36 +101,37 @@ jobs:
           PRIORITY=100
           EOF
 
-          # 4. Override OS Identity to DiveOS 4.2
+          # 4. Override OS Identity to DiveOS 4.3
           mkdir -p config/includes.chroot/etc
           cat <<EOF > config/includes.chroot/etc/os-release
-          PRETTY_NAME="DiveOS 4.2"
+          PRETTY_NAME="DiveOS 4.3"
           NAME="DiveOS"
-          VERSION_ID="4.2"
-          VERSION="4.2"
+          VERSION_ID="4.3"
+          VERSION="4.3"
           ID=diveos
           ID_LIKE=debian
           EOF
-          echo "DiveOS 4.2 \n \l" > config/includes.chroot/etc/issue
-          echo "DiveOS 4.2" > config/includes.chroot/etc/issue.net
+          echo "DiveOS 4.3 \n \l" > config/includes.chroot/etc/issue
+          echo "DiveOS 4.3" > config/includes.chroot/etc/issue.net
 
           # 5. Boot Menu Branding
           mkdir -p config/includes.binary/isolinux
           cat <<EOF > config/includes.binary/isolinux/menu.cfg
           menu hshift 0
           menu width 82
-          menu title DiveOS 4.2 // TURBO + TOUCH ARCHITECTURE
+          menu title DiveOS 4.3 // INSTANT BOOT + TOUCH ARCHITECTURE
           include stdmenu.cfg
           include live.cfg
           menu clear
           EOF
 
-          # 6. Instant Auto-Login into DiveOS Desktop
+          # 6. Enforce Passwordless Auto-Login into DiveOS Desktop
           mkdir -p config/includes.chroot/etc/lightdm/lightdm.conf.d
           cat <<EOF > config/includes.chroot/etc/lightdm/lightdm.conf.d/50-autologin.conf
           [Seat:*]
           autologin-user=user
           autologin-user-timeout=0
+          autologin-session=openbox
           user-session=openbox
           EOF
 
@@ -476,17 +492,17 @@ jobs:
               tk.Button(bottom_bar, text="Save & Apply", command=save_and_apply, font=("JetBrains Mono", 9, "bold"),
                         fg="#060d18", bg="#38f6ff", relief="flat", padx=14, pady=6).pack(side="right")
 
-          # Main Settings Window (Closing this window automatically closes Edit too)
+          # Main Settings Window
           root = tk.Tk()
-          root.title("DiveOS 4.2 // Control Center")
+          root.title("DiveOS 4.3 // Control Center")
           root.geometry("470x545")
           root.configure(bg="#060d18")
           root.resizable(False, False)
 
           tk.Label(root, text="DIVE // OS  CONTROL CENTER", font=("JetBrains Mono", 14, "bold"), fg="#38f6ff", bg="#060d18").pack(pady=(16, 2))
-          tk.Label(root, text="Turbo Engine, Liquid Glass & Mobile Touch Controls", font=("JetBrains Mono", 8), fg="#7aa2c4", bg="#060d18").pack(pady=(0, 12))
+          tk.Label(root, text="Instant Boot, Liquid Glass & Mobile Touch Controls", font=("JetBrains Mono", 8), fg="#7aa2c4", bg="#060d18").pack(pady=(0, 12))
 
-          # Section 1: Mobile Buttons + Edit Button (Lives exclusively inside Settings)
+          # Section 1: Mobile Buttons + Edit Button
           mob_frame = tk.Frame(root, bg="#0b172a", highlightbackground="#38f6ff", highlightthickness=1, padx=14, pady=10)
           mob_frame.pack(fill="x", padx=20, pady=6)
           tk.Label(mob_frame, text="MOBILE BUTTONS (TOUCH OVERLAY)", font=("JetBrains Mono", 10, "bold"), fg="#ffffff", bg="#0b172a").pack(anchor="w")
@@ -584,7 +600,7 @@ jobs:
           class DiveOSFileManager:
               def __init__(self, root):
                   self.root = root
-                  self.root.title("DiveOS 4.2 // File Explorer")
+                  self.root.title("DiveOS 4.3 // File Explorer")
                   self.root.geometry("820x520")
                   self.root.configure(bg="#060d18")
                   self.current_path = os.path.abspath(START_DIR)
@@ -844,7 +860,7 @@ jobs:
           cat <<EOF > config/includes.chroot/etc/xdg/openbox/menu.xml
           <?xml version="1.0" encoding="UTF-8"?>
           <openbox_menu xmlns="http://openbox.org/3.4/rc">
-            <menu id="root-menu" label="DiveOS 4.2">
+            <menu id="root-menu" label="DiveOS 4.3">
               <item label="DiveOS Files (Explorer)"><action name="Execute"><command>diveos-files</command></action></item>
               <item label="DiveOS Settings (Mobile Buttons & Glass)"><action name="Execute"><command>diveos-settings</command></action></item>
               <separator />
@@ -897,7 +913,7 @@ jobs:
           task_active_font_color = #38f6ff 100
 
           time1_format = %H:%M
-          time2_format = DIVEOS 4.2
+          time2_format = DIVEOS 4.3
           time1_font = JetBrains Mono Bold 10
           time2_font = JetBrains Mono Bold 7
           clock_font_color = #38f6ff 100
@@ -911,21 +927,21 @@ jobs:
             -fill none -stroke "rgba(56,246,255,0.14)" -strokewidth 1 \
             -draw "circle 960,540 960,260 circle 960,540 960,420 line 0,540 1920,540" \
             -font JetBrains-Mono-Bold -pointsize 52 -fill "#38f6ff" -gravity center \
-            -annotate +0-18 "DIVE // OS" -pointsize 16 -fill "#8be9fd" -annotate +0+28 "[ TURBO + TOUCH ENGINE // v4.2 ]" \
+            -annotate +0-18 "DIVE // OS" -pointsize 16 -fill "#8be9fd" -annotate +0+28 "[ INSTANT BOOT + TOUCH // v4.3 ]" \
             /usr/share/backgrounds/diveos-cyan.png
 
           convert -size 1920x1080 radial-gradient:#2a114b-#06030d \
             -fill none -stroke "rgba(192,132,252,0.14)" -strokewidth 1 \
             -draw "circle 960,540 960,260 circle 960,540 960,420 line 0,540 1920,540" \
             -font JetBrains-Mono-Bold -pointsize 52 -fill "#c084fc" -gravity center \
-            -annotate +0-18 "DIVE // OS" -pointsize 16 -fill "#e9d5ff" -annotate +0+28 "[ PLASMA VIOLET // v4.2 ]" \
+            -annotate +0-18 "DIVE // OS" -pointsize 16 -fill "#e9d5ff" -annotate +0+28 "[ PLASMA VIOLET // v4.3 ]" \
             /usr/share/backgrounds/diveos-violet.png
 
           convert -size 1920x1080 radial-gradient:#093326-#020a07 \
             -fill none -stroke "rgba(52,211,153,0.14)" -strokewidth 1 \
             -draw "circle 960,540 960,260 circle 960,540 960,420 line 0,540 1920,540" \
             -font JetBrains-Mono-Bold -pointsize 52 -fill "#34d399" -gravity center \
-            -annotate +0-18 "DIVE // OS" -pointsize 16 -fill "#a7f3d0" -annotate +0+28 "[ MATRIX EMERALD // v4.2 ]" \
+            -annotate +0-18 "DIVE // OS" -pointsize 16 -fill "#a7f3d0" -annotate +0+28 "[ MATRIX EMERALD // v4.3 ]" \
             /usr/share/backgrounds/diveos-emerald.png
           EOF
           chmod +x config/hooks/normal/0990-diveos-wallpapers.hook.chroot
@@ -939,6 +955,6 @@ jobs:
       - name: Publish DiveOS ISO to Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.2-latest
-          name: DiveOS 4.2 ISO
+          tag_name: v4.3-latest
+          name: DiveOS 4.3 ISO
           files: DiveOS-amd64.hybrid.iso
