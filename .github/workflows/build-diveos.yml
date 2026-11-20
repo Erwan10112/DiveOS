@@ -45,12 +45,11 @@ jobs:
           mkdir -p diveos-stage/config/includes.chroot/etc/skel/.config/diveos
           mkdir -p diveos-stage/config/includes.chroot/etc/skel/Desktop
 
-          # 1. Package List (Includes live-boot, live-config & virtualbox-guest-x11)
+          # 1. Package List (Bookworm-verified packages with live-boot & live-config)
           cat << "EOF" > diveos-stage/config/package-lists/diveos.list.chroot
           live-boot
           live-config
           live-config-systemd
-          virtualbox-guest-x11
           xorg
           xserver-xorg-video-vmware
           xserver-xorg-input-all
@@ -892,9 +891,6 @@ jobs:
           sudo chown -R user:user /home/user 2>/dev/null || true
           rm -rf /home/user/.mozilla/firefox/*.default*/.parentlock 2>/dev/null || true
           chmod +x /home/user/Desktop/*.desktop 2>/dev/null || true
-
-          # Start VirtualBox Guest Tools clipboard/resize helper if available
-          VBoxClient-all 2>/dev/null || true
 
           (
             sudo systemctl start NetworkManager 2>/dev/null || true
