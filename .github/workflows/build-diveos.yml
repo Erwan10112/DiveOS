@@ -45,8 +45,12 @@ jobs:
           mkdir -p diveos-stage/config/includes.chroot/etc/skel/.config/diveos
           mkdir -p diveos-stage/config/includes.chroot/etc/skel/Desktop
 
-          # 1. Package List
+          # 1. Package List (Includes live-boot, live-config & virtualbox-guest-x11)
           cat << "EOF" > diveos-stage/config/package-lists/diveos.list.chroot
+          live-boot
+          live-config
+          live-config-systemd
+          virtualbox-guest-x11
           xorg
           xserver-xorg-video-vmware
           xserver-xorg-input-all
@@ -889,6 +893,9 @@ jobs:
           rm -rf /home/user/.mozilla/firefox/*.default*/.parentlock 2>/dev/null || true
           chmod +x /home/user/Desktop/*.desktop 2>/dev/null || true
 
+          # Start VirtualBox Guest Tools clipboard/resize helper if available
+          VBoxClient-all 2>/dev/null || true
+
           (
             sudo systemctl start NetworkManager 2>/dev/null || true
             for iface in $(ls /sys/class/net | grep -v lo); do
@@ -914,8 +921,10 @@ jobs:
           ln -sf /usr/share/zoneinfo/Europe/Bucharest /etc/localtime
           echo "Europe/Bucharest" > /etc/timezone
           /usr/local/bin/diveos-gen-assets
+          id -u user >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash -G sudo user
+          echo "user:live" | chpasswd
           rm -rf /etc/skel/.mozilla /etc/skel/.cache
-          chown -R 1000:1000 /etc/skel
+          chown -R 1000:1000 /etc/skel /home/user
           EOF
           chmod +x diveos-stage/config/hooks/normal/0200-diveos-finalize.hook.chroot
 
