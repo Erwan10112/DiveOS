@@ -33,6 +33,7 @@ jobs:
           mkdir -p diveos-stage/config/includes.chroot/etc/NetworkManager/conf.d
           mkdir -p diveos-stage/config/includes.chroot/etc/network
           mkdir -p diveos-stage/config/includes.chroot/etc/lightdm/lightdm.conf.d
+          mkdir -p diveos-stage/config/includes.chroot/etc/systemd/system/lightdm.service.d
           mkdir -p diveos-stage/config/includes.chroot/etc/sudoers.d
           mkdir -p diveos-stage/config/includes.chroot/usr/share/diveos/wallpapers
           mkdir -p diveos-stage/config/includes.chroot/usr/share/diveos/icons
@@ -120,7 +121,7 @@ jobs:
           curl -fL "https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-x86_64.msi" \
             -o diveos-stage/config/includes.chroot/usr/share/wine/gecko/wine-gecko-2.47.4-x86_64.msi || true
 
-          # 4. NetworkManager Auto-DHCP, LightDM & Sudoers
+          # 4. NetworkManager Auto-DHCP, Zero-Prompt LightDM Autologin & Sudoers
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/NetworkManager/conf.d/10-diveos-dhcp.conf
           [main]
           plugins=ifupdown,keyfile
@@ -138,11 +139,19 @@ jobs:
           iface lo inet loopback
           EOF
 
-          cat << "EOF" > diveos-stage/config/includes.chroot/etc/lightdm/lightdm.conf.d/50-diveos-autologin.conf
+          cat << "EOF" > diveos-stage/config/includes.chroot/etc/systemd/system/lightdm.service.d/wait-live-config.conf
+          [Unit]
+          After=live-config.service systemd-user-sessions.service
+          Wants=live-config.service
+          EOF
+
+          cat << "EOF" > diveos-stage/config/includes.chroot/etc/lightdm/lightdm.conf.d/99-diveos-autologin.conf
           [Seat:*]
           autologin-user=user
           autologin-user-timeout=0
+          autologin-session=openbox
           user-session=openbox
+          greeter-hide-users=false
           EOF
 
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/sudoers.d/diveos-user
@@ -944,6 +953,14 @@ jobs:
           /usr/local/bin/diveos-gen-assets
           rm -rf /etc/skel/.mozilla /etc/skel/.cache
           chown -R 1000:1000 /etc/skel
+
+          id -u user >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash -G sudo,audio,video,plugdev,netdev user
+          echo "user:live" | chpasswd
+          passwd -u user || true
+          cp -a /etc/skel/. /home/user/
+          rm -rf /home/user/.mozilla /home/user/.cache
+          chown -R 1000:1000 /home/user
+
           apt-get clean
           rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
           EOF
