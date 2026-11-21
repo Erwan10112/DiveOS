@@ -28,6 +28,8 @@ jobs:
             --distribution bookworm \
             --architectures amd64 \
             --binary-images iso-hybrid \
+            --linux-packages "linux-image" \
+            --keyring-packages "debian-archive-keyring" \
             --debian-installer none \
             --archive-areas "main contrib non-free non-free-firmware" \
             --mirror-bootstrap "http://deb.debian.org/debian/" \
