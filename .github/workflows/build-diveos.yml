@@ -39,7 +39,6 @@ jobs:
           mkdir -p diveos-stage/config/includes.chroot/usr/share/themes/DiveOS-Modern/openbox-3
           mkdir -p diveos-stage/config/includes.chroot/usr/local/bin
           mkdir -p diveos-stage/config/includes.chroot/usr/share/applications
-          mkdir -p diveos-stage/config/includes.chroot/opt
           mkdir -p diveos-stage/config/includes.chroot/etc/xdg/picom
           mkdir -p diveos-stage/config/includes.chroot/etc/xdg/tint2
           mkdir -p diveos-stage/config/includes.chroot/etc/skel/.config/openbox
@@ -113,20 +112,13 @@ jobs:
           EOF
           chmod +x diveos-stage/config/hooks/normal/0100-enable-i386-wine.hook.chroot
 
-          # 3. Pre-cache Wine Mono, Gecko & Prism Launcher AppImage
+          # 3. Pre-cache Wine Mono & Gecko
           curl -fL "https://dl.winehq.org/wine/wine-mono/9.3.0/wine-mono-9.3.0-x86.msi" \
             -o diveos-stage/config/includes.chroot/usr/share/wine/mono/wine-mono-9.3.0-x86.msi || true
           curl -fL "https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-x86.msi" \
             -o diveos-stage/config/includes.chroot/usr/share/wine/gecko/wine-gecko-2.47.4-x86.msi || true
           curl -fL "https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-x86_64.msi" \
             -o diveos-stage/config/includes.chroot/usr/share/wine/gecko/wine-gecko-2.47.4-x86_64.msi || true
-
-          PRISM_URL=$(curl -s -H "User-Agent: DiveOS" https://api.github.com/repos/PrismLauncher/PrismLauncher/releases/latest \
-            | grep -oE 'https://[^"]+\.AppImage' | grep -i 'Linux' | grep -i 'x86_64' | head -n 1 || true)
-          if [ -n "$PRISM_URL" ]; then
-            curl -fL "$PRISM_URL" -o diveos-stage/config/includes.chroot/opt/PrismLauncher.AppImage || true
-            chmod +x diveos-stage/config/includes.chroot/opt/PrismLauncher.AppImage || true
-          fi
 
           # 4. NetworkManager Auto-DHCP, LightDM & Sudoers
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/NetworkManager/conf.d/10-diveos-dhcp.conf
@@ -771,7 +763,7 @@ jobs:
           # DiveOS App Hub & Easy Installer
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-store
           #!/usr/bin/env python3
-          import os, shutil, subprocess, threading, tkinter as tk
+          import os, subprocess, threading, tkinter as tk
           from tkinter import filedialog
 
           class DiveOSStore(tk.Tk):
@@ -833,27 +825,19 @@ jobs:
 
               def install_prism(self):
                   def worker():
+                      self.set_status("Checking internet connection for Prism Launcher...")
+                      if not self.ensure_network():
+                          self.set_status("No internet connection. Check VirtualBox NAT adapter.")
+                          return
+                      self.set_status("Downloading Prism Launcher AppImage from GitHub...")
                       os.makedirs(os.path.expanduser("~/Applications"), exist_ok=True)
                       dest = os.path.expanduser("~/Applications/PrismLauncher.AppImage")
-                      bundled = "/opt/PrismLauncher.AppImage"
-
-                      if os.path.exists(bundled) and os.path.getsize(bundled) > 1000000:
-                          self.set_status("Installing pre-bundled Prism Launcher...")
-                          shutil.copy2(bundled, dest)
-                          os.chmod(dest, 0o755)
-                      else:
-                          self.set_status("Checking internet connection for Prism Launcher...")
-                          if not self.ensure_network():
-                              self.set_status("No internet connection. Check VirtualBox NAT adapter.")
-                              return
-                          self.set_status("Downloading Prism Launcher AppImage from GitHub...")
-                          cmd = (
-                              "URL=$(curl -s -H 'User-Agent: DiveOS' https://api.github.com/repos/PrismLauncher/PrismLauncher/releases/latest "
-                              "| grep -oE 'https://[^\"]+\\.AppImage' | grep -i 'Linux' | grep -i 'x86_64' | head -n 1); "
-                              f"curl -fL \"$URL\" -o \"{dest}\" && chmod +x \"{dest}\""
-                          )
-                          subprocess.call(["bash", "-c", cmd])
-
+                      cmd = (
+                          "URL=$(curl -s -H 'User-Agent: DiveOS' https://api.github.com/repos/PrismLauncher/PrismLauncher/releases/latest "
+                          "| grep -oE 'https://[^\"]+\\.AppImage\"' | tr -d '\"' | grep -i 'Linux' | grep -i 'x86_64' | head -n 1); "
+                          f"curl -fL \"$URL\" -o \"{dest}\" && chmod +x \"{dest}\""
+                      )
+                      subprocess.call(["bash", "-c", cmd])
                       if os.path.exists(dest) and os.path.getsize(dest) > 1000000:
                           os.makedirs(os.path.expanduser("~/.local/share/applications"), exist_ok=True)
                           with open(os.path.expanduser("~/.local/share/applications/prismlauncher.desktop"), "w") as f:
@@ -960,6 +944,8 @@ jobs:
           /usr/local/bin/diveos-gen-assets
           rm -rf /etc/skel/.mozilla /etc/skel/.cache
           chown -R 1000:1000 /etc/skel
+          apt-get clean
+          rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
           EOF
           chmod +x diveos-stage/config/hooks/normal/0200-diveos-finalize.hook.chroot
 
@@ -970,6 +956,7 @@ jobs:
             debian:bookworm bash -c '
               set -euo pipefail
               export DEBIAN_FRONTEND=noninteractive
+              export MKSQUASHFS_OPTIONS="-comp xz -b 1M"
 
               apt-get update
               apt-get install -y --no-install-recommends \
