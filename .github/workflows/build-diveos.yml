@@ -768,7 +768,7 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-settings
 
-          # DiveOS App Hub & Easy Installer (Uses pre-bundled Prism Launcher or downloads latest Linux x86_64 AppImage)
+          # DiveOS App Hub & Easy Installer
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-store
           #!/usr/bin/env python3
           import os, shutil, subprocess, threading, tkinter as tk
@@ -1005,3 +1005,5 @@ jobs:
           tag_name: v5.2-latest
           name: DiveOS 5.2 Full ISO
           files: DiveOS-amd64.hybrid.iso
+          overwrite: true
+          fail_on_unmatched_files: true
