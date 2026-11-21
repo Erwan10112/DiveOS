@@ -30,19 +30,19 @@ jobs:
             --binary-images iso-hybrid \
             --linux-packages "linux-image" \
             --keyring-packages "debian-archive-keyring" \
+            --security false \
             --debian-installer none \
             --archive-areas "main contrib non-free non-free-firmware" \
             --mirror-bootstrap "http://deb.debian.org/debian/" \
             --mirror-chroot "http://deb.debian.org/debian/" \
-            --mirror-chroot-security "http://security.debian.org/debian-security/" \
             --mirror-binary "http://deb.debian.org/debian/" \
-            --mirror-binary-security "http://security.debian.org/debian-security/" \
             --bootappend-live "boot=live components quiet splash locales=en_US.UTF-8"
 
       - name: Configure packages and system files
         run: |
           cd diveos-build
-          mkdir -p config/package-lists \
+          mkdir -p config/archives \
+                   config/package-lists \
                    config/includes.chroot/usr/local/bin \
                    config/includes.chroot/usr/share/applications \
                    config/includes.chroot/etc/xdg/autostart \
@@ -51,6 +51,10 @@ jobs:
                    config/includes.chroot/etc/skel/.config/tint2 \
                    config/includes.chroot/etc/firefox-esr/policies \
                    config/includes.chroot/etc/systemd/system/getty@tty1.service.d
+
+          # Valid Debian 12 (bookworm-security) repository
+          echo "deb http://security.debian.org/debian-security bookworm-security main contrib non-free non-free-firmware" > config/archives/security.list.chroot
+          echo "deb http://security.debian.org/debian-security bookworm-security main contrib non-free non-free-firmware" > config/archives/security.list.binary
 
           # 1. Core desktop, browser, Wine, Python & download packages
           cat << 'EOF' > config/package-lists/diveos.list.chroot
