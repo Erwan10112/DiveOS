@@ -30,6 +30,8 @@ jobs:
             --binary-images iso-hybrid \
             --linux-packages "linux-image" \
             --keyring-packages "debian-archive-keyring" \
+            --firmware-chroot false \
+            --firmware-binary false \
             --security false \
             --debian-installer none \
             --archive-areas "main contrib non-free non-free-firmware" \
