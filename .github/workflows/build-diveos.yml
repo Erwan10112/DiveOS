@@ -1,4 +1,4 @@
-name: Build DiveOS 5.2 Full ISO
+name: Build DiveOS 5.3 Full ISO
 
 on:
   workflow_dispatch:
@@ -23,7 +23,7 @@ jobs:
           sudo apt-get clean
           df -h
 
-      - name: Stage DiveOS 5.2 configuration files
+      - name: Stage DiveOS 5.3 configuration files
         run: |
           mkdir -p diveos-stage/config/package-lists
           mkdir -p diveos-stage/config/archives
@@ -42,14 +42,15 @@ jobs:
           mkdir -p diveos-stage/config/includes.chroot/usr/share/themes/DiveOS-Modern/openbox-3
           mkdir -p diveos-stage/config/includes.chroot/usr/local/bin
           mkdir -p diveos-stage/config/includes.chroot/usr/share/applications
-          mkdir -p diveos-stage/config/includes.chroot/etc/xdg/picom
           mkdir -p diveos-stage/config/includes.chroot/etc/xdg/tint2
+          mkdir -p diveos-stage/config/includes.chroot/etc/xdg/libfm
           mkdir -p diveos-stage/config/includes.chroot/etc/skel/.config/openbox
           mkdir -p diveos-stage/config/includes.chroot/etc/skel/.config/diveos
           mkdir -p diveos-stage/config/includes.chroot/etc/skel/.config/pcmanfm/diveos
+          mkdir -p diveos-stage/config/includes.chroot/etc/skel/.config/libfm
           mkdir -p diveos-stage/config/includes.chroot/etc/skel/Desktop
 
-          # 1. Package List (Bookworm-verified packages with live-boot & live-config)
+          # 1. Package List (Includes Qt6 XCB runtime libraries required by Prism Launcher & VLC)
           cat << "EOF" > diveos-stage/config/package-lists/diveos.list.chroot
           live-boot
           live-config
@@ -58,6 +59,15 @@ jobs:
           xserver-xorg-video-vmware
           xserver-xorg-input-all
           mesa-utils
+          libgl1-mesa-dri
+          libegl1
+          libxcb-cursor0
+          libxcb-icccm4
+          libxcb-image0
+          libxcb-keysyms1
+          libxcb-render-util0
+          libxcb-xinerama0
+          libxkbcommon-x11-0
           openbox
           obconf
           lightdm
@@ -93,6 +103,8 @@ jobs:
           libfuse2
           gdebi
           vlc
+          vlc-plugin-qt
+          vlc-plugin-video-output
           unzip
           p7zip-full
           zenity
@@ -124,7 +136,7 @@ jobs:
           curl -fL "https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-x86_64.msi" \
             -o diveos-stage/config/includes.chroot/usr/share/wine/gecko/wine-gecko-2.47.4-x86_64.msi || true
 
-          # 4. Performance Tuning: Force IPv4 for fast VirtualBox NAT, low swappiness & Auto-DHCP
+          # 4. Performance Tuning, IPv4 Fast NAT & Autologin
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/sysctl.d/99-diveos-perf.conf
           net.ipv6.conf.all.disable_ipv6 = 1
           net.ipv6.conf.default.disable_ipv6 = 1
@@ -177,9 +189,9 @@ jobs:
           EOF
           chmod 0440 diveos-stage/config/includes.chroot/etc/sudoers.d/diveos-user
 
-      - name: Stage DiveOS 5.2 clean UI, Windows-style Desktop Grid & lightweight compositor
+      - name: Stage DiveOS 5.3 modern #4aa8ff UI, visible desktop drag & compositor
         run: |
-          # Wallpaper & Anti-Aliased Squircle Icon Generator
+          # Modern Wallpapers & Anti-Aliased Squircle Icon Generator (Settings, Store, Task Manager, Terminal, Mobile)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-gen-assets
           #!/usr/bin/env python3
           import os
@@ -189,7 +201,7 @@ jobs:
           os.makedirs("/usr/share/diveos/icons", exist_ok=True)
 
           presets = {
-              "diveblue.png": ((132, 204, 255), (74, 168, 255), (29, 118, 214)),
+              "diveblue.png": ((142, 210, 255), (74, 168, 255), (24, 114, 214)),
               "sonoma.png":   ((96, 178, 255),  (58, 134, 245), (99, 102, 241)),
               "bloom.png":    ((192, 232, 255), (74, 168, 255), (46, 146, 238)),
               "ocean.png":    ((56, 152, 240),  (24, 104, 198), (12, 62, 136)),
@@ -216,8 +228,8 @@ jobs:
 
               overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
               od = ImageDraw.Draw(overlay)
-              od.ellipse([1060, -260, 2140, 820], fill=(255, 255, 255, 28))
-              od.ellipse([-280, 380, 740, 1400], fill=(255, 255, 255, 20))
+              od.ellipse([1060, -260, 2140, 820], fill=(255, 255, 255, 26))
+              od.ellipse([-280, 380, 740, 1400], fill=(255, 255, 255, 18))
               od.ellipse([540, 180, 1460, 1100], fill=(255, 255, 255, 12))
               img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
               img.save(f"/usr/share/diveos/wallpapers/{name}")
@@ -226,7 +238,7 @@ jobs:
               S = 256
               im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
               d = ImageDraw.Draw(im)
-              d.rounded_rectangle([14, 14, S - 14, S - 14], radius=62, fill=bg, outline=(255, 255, 255, 190), width=6)
+              d.rounded_rectangle([14, 14, S - 14, S - 14], radius=64, fill=bg, outline=(255, 255, 255, 200), width=6)
               if shape == "gear":
                   d.ellipse([80, 80, 176, 176], outline=fg, width=20)
                   for deg in range(0, 360, 45):
@@ -235,6 +247,13 @@ jobs:
               elif shape == "store":
                   d.rounded_rectangle([76, 92, 180, 184], radius=18, fill=fg)
                   d.arc([96, 62, 160, 118], 180, 360, fill=fg, width=14)
+              elif shape == "taskmgr":
+                  d.rounded_rectangle([54, 64, 202, 192], radius=22, outline=fg, width=12)
+                  d.line([(72, 140), (104, 140), (120, 96), (140, 164), (156, 122), (184, 122)], fill=fg, width=12)
+              elif shape == "terminal":
+                  d.rounded_rectangle([52, 64, 204, 192], radius=22, fill=(15, 31, 56, 255), outline=fg, width=10)
+                  d.line([(78, 104), (112, 128), (78, 152)], fill=(74, 168, 255, 255), width=14)
+                  d.line([(124, 154), (174, 154)], fill=fg, width=14)
               elif shape == "pad":
                   d.rounded_rectangle([56, 88, 200, 168], radius=32, fill=fg)
               im = im.resize((64, 64), Image.LANCZOS)
@@ -242,11 +261,23 @@ jobs:
 
           make_icon("settings.png", (74, 168, 255, 255), (255, 255, 255, 255), "gear")
           make_icon("store.png",    (32, 136, 240, 255), (255, 255, 255, 255), "store")
+          make_icon("taskmgr.png",  (14, 165, 233, 255), (255, 255, 255, 255), "taskmgr")
+          make_icon("terminal.png", (29, 118, 214, 255), (255, 255, 255, 255), "terminal")
           make_icon("mobile.png",   (74, 168, 255, 255), (255, 255, 255, 255), "pad")
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-gen-assets
 
-          # PCManFM Desktop Config: Windows-style top-left downward column grid, clean wallpaper, right-click menu preserved
+          # LibFM config so double-clicking ANY desktop app icon launches immediately without script dialogs
+          cat << "EOF" > diveos-stage/config/includes.chroot/etc/xdg/libfm/libfm.conf
+          [config]
+          quick_exec=1
+          single_click=0
+          confirm_del=1
+          terminal=diveos-terminal
+          EOF
+          cp diveos-stage/config/includes.chroot/etc/xdg/libfm/libfm.conf diveos-stage/config/includes.chroot/etc/skel/.config/libfm/libfm.conf
+
+          # PCManFM Desktop Config (Windows-style top-left downward column grid)
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/skel/.config/pcmanfm/diveos/desktop-items-0.conf
           [*]
           wallpaper_mode=stretch
@@ -263,7 +294,7 @@ jobs:
           show_mounts=0
           EOF
 
-          # Background Watcher: Automatically puts any newly installed app onto Desktop (top-left downward grid) without touching preinstalled apps
+          # Desktop Watcher: Places newly installed user apps in top-left downward grid (ignores preinstalled apps)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-desktop-sync
           #!/usr/bin/env python3
           import glob, os, shutil, stat, time
@@ -282,7 +313,6 @@ jobs:
                       found[os.path.basename(path)] = path
               return found
 
-          # Record all preinstalled apps once at first boot so we never touch them
           if not os.path.exists(BASELINE_FILE):
               with open(BASELINE_FILE, "w") as f:
                   for name in sorted(scan_all().keys()):
@@ -389,7 +419,7 @@ jobs:
           menu.border.width: 1
           EOF
 
-          # Complete Openbox rc.xml with working Close, Maximize, Minimize & Edge Resizing
+          # Openbox rc.xml (Includes Ctrl+Shift+Esc shortcut for Task Manager & Ctrl+Alt+T for DiveOS Terminal)
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/rc.xml
           <?xml version="1.0" encoding="UTF-8"?>
           <openbox_config xmlns="http://openbox.org/3.4/rc" xmlns:xi="http://www.w3.org/2001/XInclude">
@@ -443,7 +473,8 @@ jobs:
               <keybind key="A-F10"><action name="ToggleMaximize"/></keybind>
               <keybind key="A-F9"><action name="Iconify"/></keybind>
               <keybind key="A-Tab"><action name="NextWindow"/></keybind>
-              <keybind key="C-A-t"><action name="Execute"><command>lxterminal</command></action></keybind>
+              <keybind key="C-A-t"><action name="Execute"><command>diveos-terminal</command></action></keybind>
+              <keybind key="C-S-Escape"><action name="Execute"><command>diveos-taskmgr</command></action></keybind>
             </keyboard>
             <mouse>
               <dragThreshold>1</dragThreshold>
@@ -522,14 +553,15 @@ jobs:
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/menu.xml
           <?xml version="1.0" encoding="UTF-8"?>
           <openbox_menu xmlns="http://openbox.org/3.4/menu">
-            <menu id="root-menu" label="DiveOS 5.2">
+            <menu id="root-menu" label="DiveOS 5.3">
               <item label="DiveOS App Hub"><action name="Execute"><command>diveos-store</command></action></item>
+              <item label="Task Manager"><action name="Execute"><command>diveos-taskmgr</command></action></item>
               <item label="DiveOS Settings"><action name="Execute"><command>diveos-settings</command></action></item>
               <item label="Toggle Mobile Buttons"><action name="Execute"><command>diveos-mobile-toggle</command></action></item>
               <separator/>
               <item label="Firefox Web Browser"><action name="Execute"><command>diveos-firefox</command></action></item>
               <item label="File Manager"><action name="Execute"><command>pcmanfm</command></action></item>
-              <item label="Terminal"><action name="Execute"><command>lxterminal</command></action></item>
+              <item label="DiveOS Terminal"><action name="Execute"><command>diveos-terminal</command></action></item>
               <separator/>
               <item label="Restart Compositor"><action name="Execute"><command>diveos-glass-engine</command></action></item>
               <item label="Reconfigure Openbox"><action name="Reconfigure"/></item>
@@ -540,7 +572,7 @@ jobs:
           </openbox_menu>
           EOF
 
-          # Lightweight High-FPS Picom Compositor (Zero llvmpipe CPU lag, supports Round & Sharp corners!)
+          # Picom Compositor with dnd wintype rule so dragged desktop icons stay 100% visible!
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-glass-engine
           #!/bin/bash
           CFG_DIR="$HOME/.config/diveos"
@@ -566,6 +598,8 @@ jobs:
           cat << PEOF > "$CFG_DIR/picom-user.conf"
           backend = "xrender";
           vsync = false;
+          detect-client-opacity = true;
+          use-ewmh-active-win = true;
           shadow = true;
           shadow-radius = 14;
           shadow-offset-x = -10;
@@ -573,19 +607,33 @@ jobs:
           shadow-opacity = 0.18;
           shadow-exclude = [
             "window_type = 'desktop'",
+            "window_type = 'dnd'",
             "_GTK_FRAME_EXTENTS@:c"
           ];
           corner-radius = $RADIUS;
           rounded-corners-exclude = [
-            "window_type = 'desktop'"
+            "window_type = 'desktop'",
+            "window_type = 'dnd'",
+            "window_type = 'tooltip'"
           ];
           inactive-opacity = $OPAC;
           active-opacity = 1.0;
-          menu-opacity = 0.97;
+          menu-opacity = 0.98;
           fading = true;
           fade-delta = 3;
-          fade-in-step = 0.12;
-          fade-out-step = 0.12;
+          fade-in-step = 0.14;
+          fade-out-step = 0.14;
+          fade-exclude = [
+            "window_type = 'dnd'",
+            "window_type = 'tooltip'"
+          ];
+          wintypes:
+          {
+            dnd = { shadow = false; fade = false; opacity = 1.0; };
+            tooltip = { fade = false; shadow = false; opacity = 0.98; focus = true; };
+            popup_menu = { opacity = 0.98; fade = false; };
+            dropdown_menu = { opacity = 0.98; fade = false; };
+          };
           PEOF
 
           picom --config "$CFG_DIR/picom-user.conf" -b
@@ -596,7 +644,7 @@ jobs:
           rounded = 18
           border_width = 2
           border_sides = TBLR
-          background_color = #f4f9ff 94
+          background_color = #f4f9ff 95
           border_color = #4aa8ff 95
 
           rounded = 10
@@ -606,7 +654,7 @@ jobs:
           border_color = #4aa8ff 80
 
           panel_items = LTSC
-          panel_size = 76% 48
+          panel_size = 80% 48
           panel_margin = 0 10
           panel_padding = 14 5 10
           panel_background_id = 1
@@ -621,7 +669,8 @@ jobs:
           launcher_item_app = /usr/share/applications/diveos-store.desktop
           launcher_item_app = /usr/share/applications/diveos-settings.desktop
           launcher_item_app = /usr/share/applications/diveos-firefox.desktop
-          launcher_item_app = /usr/share/applications/lxterminal.desktop
+          launcher_item_app = /usr/share/applications/diveos-taskmgr.desktop
+          launcher_item_app = /usr/share/applications/diveos-terminal.desktop
 
           taskbar_mode = single_desktop
           taskbar_padding = 6 2 6
@@ -642,9 +691,9 @@ jobs:
           clock_padding = 8 2
           EOF
 
-      - name: Stage DiveOS 5.2 apps (Fast Firefox, 14-Setting Control Center & Reliable App Hub)
+      - name: Stage DiveOS 5.3 apps (Clean Firefox, Task Manager, Custom Terminal, App Hub & Settings)
         run: |
-          # High-Speed Bulletproof Firefox Launcher (RAM tmpfs profile + IPv6/bloat disabled for instant response)
+          # Clean Firefox Launcher (No MOZ_DISABLE_CONTENT_SANDBOX warning banner + fast RAM profile)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-firefox
           #!/bin/bash
           PROF_DIR="/tmp/diveos-ff-profile-$(id -u)"
@@ -677,7 +726,6 @@ jobs:
           user_pref("browser.cache.disk.enable", false);
           user_pref("browser.cache.memory.enable", true);
           user_pref("browser.cache.memory.capacity", 131072);
-          user_pref("toolkit.cosmeticAnimations.enabled", false);
           user_pref("browser.newtabpage.activity-stream.feeds.telemetry", false);
           user_pref("browser.newtabpage.activity-stream.feeds.snippets", false);
           user_pref("browser.newtabpage.activity-stream.feeds.section.topstories", false);
@@ -686,12 +734,435 @@ jobs:
           JEOF
           fi
 
-          export MOZ_DISABLE_CONTENT_SANDBOX=1
           exec /usr/bin/firefox-esr --no-remote --profile "$PROF_DIR/default" "$@"
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-firefox
           ln -sf /usr/local/bin/diveos-firefox diveos-stage/config/includes.chroot/usr/local/bin/firefox-esr
           ln -sf /usr/local/bin/diveos-firefox diveos-stage/config/includes.chroot/usr/local/bin/firefox
+
+          # NEW PREINSTALLED APP 1: Windows-Style DiveOS Task Manager
+          cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-taskmgr
+          #!/usr/bin/env python3
+          import os, signal, subprocess, time, tkinter as tk
+          from tkinter import ttk
+
+          BG_MAIN  = "#f4f9ff"
+          BG_SIDE  = "#e8f3ff"
+          BG_CARD  = "#ffffff"
+          BORDER   = "#cbe3ff"
+          BLUE_PRI = "#4aa8ff"
+          BLUE_HOV = "#2b93f5"
+          TEXT_PRI = "#0f2942"
+          TEXT_SUB = "#4b6b88"
+
+          class DiveOSTaskManager(tk.Tk):
+              def __init__(self):
+                  super().__init__()
+                  self.title("Task Manager")
+                  self.geometry("880x580")
+                  self.configure(bg=BG_MAIN)
+                  self.active_tab = "Processes"
+                  self.prev_cpu = self.read_cpu_times()
+                  self.cpu_history = [0] * 40
+                  self.ram_history = [0] * 40
+
+                  style = ttk.Style(self)
+                  style.theme_use("clam")
+                  style.configure("Treeview", background="#ffffff", foreground=TEXT_PRI, fieldbackground="#ffffff", rowheight=28, font=("Sans", 9), borderwidth=0)
+                  style.configure("Treeview.Heading", background=BG_SIDE, foreground=TEXT_PRI, font=("Sans", 9, "bold"), relief="flat")
+                  style.map("Treeview", background=[("selected", BLUE_PRI)], foreground=[("selected", "#ffffff")])
+
+                  sidebar = tk.Frame(self, bg=BG_SIDE, width=195, highlightbackground=BORDER, highlightthickness=1)
+                  sidebar.pack(side="left", fill="y")
+                  sidebar.pack_propagate(False)
+
+                  hdr = tk.Frame(sidebar, bg=BLUE_PRI, padx=14, pady=14)
+                  hdr.pack(fill="x", padx=12, pady=(14, 12))
+                  tk.Label(hdr, text="Task Manager", fg="#ffffff", bg=BLUE_PRI, font=("Sans", 14, "bold")).pack(anchor="w")
+                  tk.Label(hdr, text="DiveOS System Monitor", fg="#eaf5ff", bg=BLUE_PRI, font=("Sans", 8)).pack(anchor="w")
+
+                  self.nav_btns = {}
+                  for tab in ["Processes", "Performance", "Startup Apps"]:
+                      b = tk.Button(
+                          sidebar, text=tab, command=lambda t=tab: self.switch_tab(t), anchor="w",
+                          bg=BG_SIDE, fg=TEXT_PRI, activebackground=BLUE_HOV, activeforeground="#ffffff",
+                          relief="flat", padx=14, pady=10, font=("Sans", 10, "bold"), cursor="hand2"
+                      )
+                      b.pack(fill="x", padx=12, pady=3)
+                      self.nav_btns[tab] = b
+
+                  self.summary_lbl = tk.Label(sidebar, text="", fg=TEXT_SUB, bg=BG_SIDE, justify="left", font=("Sans", 9), padx=14)
+                  self.summary_lbl.pack(side="bottom", anchor="w", pady=14)
+
+                  self.content = tk.Frame(self, bg=BG_MAIN)
+                  self.content.pack(side="right", fill="both", expand=True, padx=20, pady=16)
+
+                  self.switch_tab("Processes")
+                  self.tick()
+
+              def read_cpu_times(self):
+                  try:
+                      parts = open("/proc/stat").readline().split()[1:]
+                      vals = [int(x) for x in parts[:8]]
+                      idle = vals[3] + vals[4]
+                      total = sum(vals)
+                      return idle, total
+                  except Exception:
+                      return 0, 1
+
+              def get_cpu_pct(self):
+                  idle, total = self.read_cpu_times()
+                  p_idle, p_total = self.prev_cpu
+                  self.prev_cpu = (idle, total)
+                  dt = max(1, total - p_total)
+                  di = max(0, idle - p_idle)
+                  return max(0.0, min(100.0, 100.0 * (dt - di) / dt))
+
+              def get_mem_info(self):
+                  info = {}
+                  for line in open("/proc/meminfo"):
+                      k, v = line.split(":", 1)
+                      info[k.strip()] = int(v.strip().split()[0])
+                  tot_mb = info.get("MemTotal", 1024) / 1024.0
+                  avail_mb = info.get("MemAvailable", 512) / 1024.0
+                  used_mb = max(0.0, tot_mb - avail_mb)
+                  pct = (used_mb / tot_mb) * 100.0 if tot_mb > 0 else 0
+                  return used_mb, tot_mb, pct
+
+              def switch_tab(self, tab):
+                  self.active_tab = tab
+                  for name, btn in self.nav_btns.items():
+                      btn.configure(bg=BLUE_PRI if name == tab else BG_SIDE, fg="#ffffff" if name == tab else TEXT_PRI)
+                  for w in self.content.winfo_children():
+                      w.destroy()
+                  if tab == "Processes":
+                      self.build_processes()
+                  elif tab == "Performance":
+                      self.build_performance()
+                  else:
+                      self.build_startup()
+
+              def build_processes(self):
+                  top = tk.Frame(self.content, bg=BG_MAIN)
+                  top.pack(fill="x", pady=(0, 8))
+                  tk.Label(top, text="Processes", fg=TEXT_PRI, bg=BG_MAIN, font=("Sans", 16, "bold")).pack(side="left")
+
+                  tk.Button(top, text="End Task", command=self.end_selected, bg="#ef4444", fg="#ffffff",
+                            activebackground="#dc2626", relief="flat", padx=14, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="right")
+
+                  self.search_var = tk.StringVar()
+                  s_box = tk.Frame(top, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1, padx=8, pady=4)
+                  s_box.pack(side="right", padx=10)
+                  tk.Label(s_box, text="Search:", fg=TEXT_SUB, bg=BG_CARD, font=("Sans", 9)).pack(side="left")
+                  tk.Entry(s_box, textvariable=self.search_var, width=18, bg=BG_CARD, fg=TEXT_PRI, relief="flat", font=("Sans", 9)).pack(side="left", padx=4)
+
+                  card = tk.Frame(self.content, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1)
+                  card.pack(fill="both", expand=True)
+
+                  cols = ("Name", "PID", "CPU", "Memory", "Status")
+                  self.tree = ttk.Treeview(card, columns=cols, show="headings", selectmode="browse")
+                  self.tree.heading("Name", text="App / Process Name")
+                  self.tree.heading("PID", text="PID")
+                  self.tree.heading("CPU", text="CPU %")
+                  self.tree.heading("Memory", text="Memory (MB)")
+                  self.tree.heading("Status", text="Status")
+                  self.tree.column("Name", width=310, anchor="w")
+                  self.tree.column("PID", width=70, anchor="center")
+                  self.tree.column("CPU", width=80, anchor="e")
+                  self.tree.column("Memory", width=105, anchor="e")
+                  self.tree.column("Status", width=95, anchor="center")
+
+                  sb = ttk.Scrollbar(card, orient="vertical", command=self.tree.yview)
+                  self.tree.configure(yscrollcommand=sb.set)
+                  self.tree.pack(side="left", fill="both", expand=True)
+                  sb.pack(side="right", fill="y")
+                  self.refresh_processes()
+
+              def refresh_processes(self):
+                  if self.active_tab != "Processes" or not hasattr(self, "tree"):
+                      return
+                  sel = self.tree.selection()
+                  sel_pid = self.tree.item(sel[0], "values")[1] if sel else None
+                  filt = self.search_var.get().strip().lower() if hasattr(self, "search_var") else ""
+
+                  out = subprocess.getoutput("ps -eo comm,pid,pcpu,rss,stat --sort=-rss")
+                  rows = []
+                  for line in out.splitlines()[1:]:
+                      parts = line.split(None, 4)
+                      if len(parts) < 5:
+                          continue
+                      name, pid, cpu, rss, stat = parts
+                      if name in ("ps", "sh"):
+                          continue
+                      if filt and filt not in name.lower() and filt not in pid:
+                          continue
+                      mem_mb = int(rss) / 1024.0
+                      st_lbl = "Running" if stat.startswith(("R", "S", "I")) else stat
+                      rows.append((name, pid, f"{float(cpu):.1f}%", f"{mem_mb:.1f} MB", st_lbl))
+
+                  self.tree.delete(*self.tree.get_children())
+                  for r in rows[:90]:
+                      iid = self.tree.insert("", "end", values=r)
+                      if sel_pid and r[1] == sel_pid:
+                          self.tree.selection_set(iid)
+
+              def end_selected(self):
+                  sel = self.tree.selection()
+                  if not sel:
+                      return
+                  pid = int(self.tree.item(sel[0], "values")[1])
+                  if pid == os.getpid():
+                      return
+                  try:
+                      os.kill(pid, signal.SIGTERM)
+                  except Exception:
+                      subprocess.call(["sudo", "kill", "-9", str(pid)])
+                  self.after(250, self.refresh_processes)
+
+              def build_performance(self):
+                  tk.Label(self.content, text="Performance", fg=TEXT_PRI, bg=BG_MAIN, font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 8))
+
+                  c1 = tk.Frame(self.content, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1, padx=16, pady=12)
+                  c1.pack(fill="x", pady=6)
+                  self.cpu_lbl = tk.Label(c1, text="CPU Utilization: 0%", fg=TEXT_PRI, bg=BG_CARD, font=("Sans", 12, "bold"))
+                  self.cpu_lbl.pack(anchor="w")
+                  self.cpu_canvas = tk.Canvas(c1, height=95, bg="#eef6ff", highlightbackground=BORDER, highlightthickness=1)
+                  self.cpu_canvas.pack(fill="x", pady=(8, 0))
+
+                  c2 = tk.Frame(self.content, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1, padx=16, pady=12)
+                  c2.pack(fill="x", pady=6)
+                  self.ram_lbl = tk.Label(c2, text="Memory Usage: 0 / 0 MB", fg=TEXT_PRI, bg=BG_CARD, font=("Sans", 12, "bold"))
+                  self.ram_lbl.pack(anchor="w")
+                  self.ram_canvas = tk.Canvas(c2, height=95, bg="#eef6ff", highlightbackground=BORDER, highlightthickness=1)
+                  self.ram_canvas.pack(fill="x", pady=(8, 0))
+
+                  c3 = tk.Frame(self.content, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1, padx=16, pady=12)
+                  c3.pack(fill="x", pady=6)
+                  cpu_name = "Virtual CPU"
+                  for l in open("/proc/cpuinfo"):
+                      if l.startswith("model name"):
+                          cpu_name = l.split(":", 1)[1].strip()
+                          break
+                  cores = os.cpu_count() or 1
+                  tk.Label(c3, text=f"Processor: {cpu_name} ({cores} Cores)", fg=TEXT_PRI, bg=BG_CARD, font=("Sans", 10, "bold")).pack(anchor="w")
+                  self.up_lbl = tk.Label(c3, text="", fg=TEXT_SUB, bg=BG_CARD, font=("Sans", 9))
+                  self.up_lbl.pack(anchor="w", pady=(4, 0))
+
+              def draw_graph(self, canvas, data, color):
+                  canvas.delete("all")
+                  w = canvas.winfo_width() or 600
+                  h = canvas.winfo_height() or 95
+                  step = w / max(1, len(data) - 1)
+                  pts = [0, h]
+                  for i, val in enumerate(data):
+                      x = i * step
+                      y = h - (val / 100.0) * (h - 8) - 4
+                      pts.extend([x, y])
+                  pts.extend([w, h])
+                  canvas.create_polygon(pts, fill="#cfe8ff", outline="")
+                  line_pts = pts[2:-2]
+                  if len(line_pts) >= 4:
+                      canvas.create_line(line_pts, fill=color, width=2.5)
+
+              def build_startup(self):
+                  tk.Label(self.content, text="Startup Services", fg=TEXT_PRI, bg=BG_MAIN, font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 8))
+                  items = [
+                      ("DiveOS Compositor (Picom)", "Rounded corners & smooth window animations", lambda: subprocess.Popen(["diveos-glass-engine"])),
+                      ("Desktop App Grid Sync", "Places newly installed apps in top-left desktop grid", lambda: subprocess.Popen(["diveos-desktop-sync"])),
+                      ("Mobile Touch Buttons", "Floating on-screen controls for touch / mobile streaming", lambda: subprocess.Popen(["diveos-mobile-toggle"])),
+                  ]
+                  for title, desc, fn in items:
+                      row = tk.Frame(self.content, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1, padx=16, pady=12)
+                      row.pack(fill="x", pady=5)
+                      left = tk.Frame(row, bg=BG_CARD); left.pack(side="left")
+                      tk.Label(left, text=title, fg=TEXT_PRI, bg=BG_CARD, font=("Sans", 10, "bold")).pack(anchor="w")
+                      tk.Label(left, text=desc, fg=TEXT_SUB, bg=BG_CARD, font=("Sans", 9)).pack(anchor="w")
+                      tk.Button(row, text="Restart / Toggle", command=fn, bg=BLUE_PRI, fg="#ffffff", relief="flat", padx=12, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="right")
+
+              def tick(self):
+                  cpu = self.get_cpu_pct()
+                  used_mb, tot_mb, ram_pct = self.get_mem_info()
+                  self.cpu_history.append(cpu); self.cpu_history.pop(0)
+                  self.ram_history.append(ram_pct); self.ram_history.pop(0)
+                  self.summary_lbl.config(text=f"CPU: {cpu:.0f}%\nRAM: {used_mb:.0f} / {tot_mb:.0f} MB ({ram_pct:.0f}%)")
+
+                  if self.active_tab == "Processes":
+                      self.refresh_processes()
+                  elif self.active_tab == "Performance" and hasattr(self, "cpu_lbl"):
+                      self.cpu_lbl.config(text=f"CPU Utilization: {cpu:.1f}%")
+                      self.ram_lbl.config(text=f"Memory Usage: {used_mb:.0f} MB / {tot_mb:.0f} MB ({ram_pct:.1f}%)")
+                      up_sec = int(float(open("/proc/uptime").read().split()[0]))
+                      self.up_lbl.config(text=f"System Uptime: {up_sec//3600:02d}:{(up_sec%3600)//60:02d}:{up_sec%60:02d}")
+                      self.draw_graph(self.cpu_canvas, self.cpu_history, BLUE_PRI)
+                      self.draw_graph(self.ram_canvas, self.ram_history, "#0ea5e9")
+
+                  self.after(1600, self.tick)
+
+          DiveOSTaskManager().mainloop()
+          EOF
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-taskmgr
+
+          # NEW PREINSTALLED APP 2: Custom Modern DiveOS Terminal (Matches #4aa8ff UI!)
+          cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-terminal
+          #!/usr/bin/env python3
+          import fcntl, os, pty, re, select, struct, subprocess, sys, termios, threading, tkinter as tk
+
+          ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|\r")
+
+          class DiveOSTerminal(tk.Tk):
+              def __init__(self, initial_cmd=None):
+                  super().__init__()
+                  self.title("DiveOS Terminal")
+                  self.geometry("820x520")
+                  self.dark = True
+                  self.font_size = 11
+
+                  self.toolbar = tk.Frame(self, bg="#4aa8ff", padx=12, pady=7)
+                  self.toolbar.pack(fill="x")
+                  tk.Label(self.toolbar, text="DiveOS Terminal", fg="#ffffff", bg="#4aa8ff", font=("Sans", 10, "bold")).pack(side="left")
+
+                  btns = [
+                      ("+ Window", lambda: subprocess.Popen(["diveos-terminal"])),
+                      ("Clear", self.clear_screen),
+                      ("Copy", self.copy_sel),
+                      ("Paste", self.paste_clip),
+                      ("A+", lambda: self.set_font(1)),
+                      ("A-", lambda: self.set_font(-1)),
+                      ("Light/Dark", self.toggle_theme),
+                  ]
+                  for lbl, cmd in reversed(btns):
+                      tk.Button(
+                          self.toolbar, text=lbl, command=cmd,
+                          bg="#2b93f5", fg="#ffffff", activebackground="#197ce0",
+                          relief="flat", padx=9, pady=3, font=("Sans", 8, "bold"), cursor="hand2"
+                      ).pack(side="right", padx=3)
+
+                  self.text = tk.Text(
+                      self, bg="#0b1526", fg="#e6f2ff", insertbackground="#4aa8ff",
+                      font=("DejaVu Sans Mono", self.font_size), relief="flat", padx=12, pady=10, wrap="char"
+                  )
+                  self.text.pack(fill="both", expand=True)
+                  self.text.focus_set()
+
+                  self.master_fd, slave_fd = pty.openpty()
+                  env = os.environ.copy()
+                  env["TERM"] = "xterm"
+                  env["PS1"] = r"\u@diveos:\w\$ "
+                  self.proc = subprocess.Popen(
+                      ["/bin/bash", "-i"],
+                      stdin=slave_fd, stdout=slave_fd, stderr=slave_fd,
+                      preexec_fn=os.setsid, env=env, cwd=os.path.expanduser("~")
+                  )
+                  os.close(slave_fd)
+
+                  self.text.bind("<Key>", self.on_key)
+                  self.text.bind("<Control-Shift-C>", lambda _e: (self.copy_sel(), "break")[1])
+                  self.text.bind("<Control-Shift-V>", lambda _e: (self.paste_clip(), "break")[1])
+                  self.bind("<Configure>", self.on_resize)
+                  self.protocol("WM_DELETE_WINDOW", self.on_close)
+
+                  threading.Thread(target=self.read_pty, daemon=True).start()
+                  if initial_cmd:
+                      self.after(250, lambda: os.write(self.master_fd, (initial_cmd + "\n").encode()))
+
+              def set_font(self, delta):
+                  self.font_size = max(8, min(22, self.font_size + delta))
+                  self.text.configure(font=("DejaVu Sans Mono", self.font_size))
+
+              def toggle_theme(self):
+                  self.dark = not self.dark
+                  if self.dark:
+                      self.text.configure(bg="#0b1526", fg="#e6f2ff", insertbackground="#4aa8ff")
+                  else:
+                      self.text.configure(bg="#ffffff", fg="#0f2942", insertbackground="#4aa8ff")
+
+              def clear_screen(self):
+                  self.text.delete("1.0", "end")
+                  os.write(self.master_fd, b"\n")
+
+              def copy_sel(self):
+                  try:
+                      sel = self.text.get("sel.first", "sel.last")
+                      self.clipboard_clear()
+                      self.clipboard_append(sel)
+                  except Exception:
+                      pass
+
+              def paste_clip(self):
+                  try:
+                      txt = self.clipboard_get()
+                      os.write(self.master_fd, txt.encode())
+                  except Exception:
+                      pass
+
+              def on_resize(self, _e):
+                  try:
+                      cols = max(40, self.text.winfo_width() // 9)
+                      rows = max(12, self.text.winfo_height() // 19)
+                      fcntl.ioctl(self.master_fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+                  except Exception:
+                      pass
+
+              def on_key(self, event):
+                  special = {
+                      "Return": b"\r", "BackSpace": b"\x7f", "Tab": b"\t", "Escape": b"\x1b",
+                      "Up": b"\x1b[A", "Down": b"\x1b[B", "Right": b"\x1b[C", "Left": b"\x1b[D",
+                      "Home": b"\x1b[H", "End": b"\x1b[F", "Delete": b"\x1b[3~"
+                  }
+                  if event.state & 0x4 and event.keysym.lower() in ("c", "d", "l", "z"):
+                      ctrl_map = {"c": b"\x03", "d": b"\x04", "l": b"\x0c", "z": b"\x1a"}
+                      os.write(self.master_fd, ctrl_map[event.keysym.lower()])
+                      return "break"
+                  if event.keysym in special:
+                      os.write(self.master_fd, special[event.keysym])
+                      return "break"
+                  if event.char:
+                      os.write(self.master_fd, event.char.encode("utf-8", errors="ignore"))
+                      return "break"
+                  return "break"
+
+              def append_text(self, chunk):
+                  self.text.insert("end", chunk)
+                  self.text.see("end")
+
+              def read_pty(self):
+                  while True:
+                      try:
+                          r, _, _ = select.select([self.master_fd], [], [], 0.2)
+                          if r:
+                              data = os.read(self.master_fd, 4096)
+                              if not data:
+                                  break
+                              clean = ANSI_RE.sub("", data.decode("utf-8", errors="replace"))
+                              if clean:
+                                  self.after(0, self.append_text, clean)
+                      except Exception:
+                          break
+                  self.after(0, self.destroy)
+
+              def on_close(self):
+                  try:
+                      self.proc.terminate()
+                  except Exception:
+                      pass
+                  self.destroy()
+
+          cmd = " ".join(sys.argv[2:]) if len(sys.argv) > 2 and sys.argv[1] == "-e" else None
+          DiveOSTerminal(initial_cmd=cmd).mainloop()
+          EOF
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-terminal
+
+          # GDebi Smart GUI Wrapper (Opens file dialog automatically when launched from Desktop/Menu)
+          cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-gdebi
+          #!/bin/bash
+          FILE="$1"
+          if [ -z "$FILE" ]; then
+            FILE=$(zenity --file-selection --title="Select a .deb Package to Install" --file-filter="Debian Packages (*.deb) | *.deb" 2>/dev/null)
+          fi
+          [ -z "$FILE" ] && exit 0
+          exec diveos-terminal -e "sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::ForceIPv4=true update && sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::ForceIPv4=true install -y '$FILE'; echo ''; read -p 'Installation complete! Press Enter to close...'"
+          EOF
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-gdebi
 
           # Mobile Touch Controls Overlay
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-pad
@@ -794,7 +1265,7 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-toggle
 
-          # 14-Setting DiveOS Control Center (Includes Round vs. Sharp Window Corners Toggle!)
+          # 14-Setting DiveOS Control Center
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-settings
           #!/usr/bin/env python3
           import json, os, re, subprocess, tkinter as tk
@@ -866,7 +1337,7 @@ jobs:
 
                   header = tk.Frame(sidebar, bg=p["acc"], padx=16, pady=14)
                   header.pack(fill="x", padx=12, pady=(14, 14))
-                  tk.Label(header, text="DiveOS 5.2", fg="#ffffff", bg=p["acc"], font=("Sans", 15, "bold")).pack(anchor="w")
+                  tk.Label(header, text="DiveOS 5.3", fg="#ffffff", bg=p["acc"], font=("Sans", 15, "bold")).pack(anchor="w")
                   tk.Label(header, text="macOS + Win11 Control Center", fg="#f0f8ff", bg=p["acc"], font=("Sans", 8)).pack(anchor="w")
 
                   self.content = tk.Frame(self, bg=p["bg"])
@@ -914,7 +1385,7 @@ jobs:
                   inact_fg = "#94a3b8" if dark else "#486b8a"
                   menu_bg  = "#0f172a" if dark else "#ffffff"
                   menu_fg  = "#f8fafc" if dark else "#0f2942"
-                  dock_bg  = "#0f172a 94" if dark else "#f4f9ff 94"
+                  dock_bg  = "#0f172a 95" if dark else "#f4f9ff 95"
                   dock_fg  = "#f8fafc 100" if dark else "#0f2942 100"
 
                   themerc = f"""window.active.title.bg: flat solid
@@ -982,7 +1453,7 @@ jobs:
                   is_float = self.state["dock_style"] == "floating"
                   h = self.state["dock_height"]
                   rad = 18 if (is_float and self.state["radius"] > 0) else 0
-                  sz = f"76% {h}" if is_float else f"100% {h}"
+                  sz = f"80% {h}" if is_float else f"100% {h}"
                   mg = "0 10" if is_float else "0 0"
                   t1 = ("%H:%M:%S" if self.state["clock_sec"] else "%H:%M") if self.state["clock_24h"] else ("%I:%M:%S %p" if self.state["clock_sec"] else "%I:%M %p")
                   tint = f"""rounded = {rad}
@@ -1010,7 +1481,8 @@ jobs:
           launcher_item_app = /usr/share/applications/diveos-store.desktop
           launcher_item_app = /usr/share/applications/diveos-settings.desktop
           launcher_item_app = /usr/share/applications/diveos-firefox.desktop
-          launcher_item_app = /usr/share/applications/lxterminal.desktop
+          launcher_item_app = /usr/share/applications/diveos-taskmgr.desktop
+          launcher_item_app = /usr/share/applications/diveos-terminal.desktop
           taskbar_mode = single_desktop
           taskbar_padding = 6 2 6
           taskbar_active_background_id = 2
@@ -1043,7 +1515,6 @@ jobs:
                   if rebuild:
                       self.apply_live_theme()
 
-              # TAB 1: Appearance & Theme (Settings 1, 2, 3, 4)
               def show_appearance(self):
                   self.clear("Appearance & Theme")
                   p = self.palette()
@@ -1090,7 +1561,6 @@ jobs:
                                 fg="#ffffff" if self.state["win_layout"] == lay else p["text"],
                                 relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
 
-              # TAB 2: Window & Dock (Settings 5, 6, 7)
               def show_window_dock(self):
                   self.clear("Window & Dock")
                   p = self.palette()
@@ -1123,7 +1593,6 @@ jobs:
                   subprocess.Popen(["pcmanfm", "--profile", "diveos", "--set-wallpaper", path])
                   subprocess.Popen(["feh", "--bg-scale", path])
 
-              # TAB 3: Wallpapers & Effects (Settings 8, 9)
               def show_wallpapers_glass(self):
                   self.clear("Wallpapers & Effects")
                   p = self.palette()
@@ -1158,7 +1627,6 @@ jobs:
                   if fp:
                       self.set_wallpaper(fp)
 
-              # TAB 4: Mouse & Display (Settings 10, 11)
               def show_display(self):
                   self.clear("Mouse & Display")
                   p = self.palette()
@@ -1184,7 +1652,6 @@ jobs:
                                 bg=p["side"], fg=p["text"], activebackground=p["acc"], activeforeground="#ffffff",
                                 relief="flat", padx=12, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 6))
 
-              # TAB 5: Sound, Time & Net (Settings 12, 13)
               def show_system(self):
                   self.clear("Sound, Time & Net")
                   p = self.palette()
@@ -1232,7 +1699,6 @@ jobs:
                   res = subprocess.getoutput("ping -c 2 -W 2 1.1.1.1 | tail -n 2")
                   self.ping_lbl.config(text=res)
 
-              # TAB 6: Mobile Controls (Setting 14)
               def show_mobile(self):
                   self.clear("Mobile Buttons")
                   p = self.palette()
@@ -1290,10 +1756,10 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-settings
 
-          # DiveOS App Hub & Easy Installer (Non-interactive IPv4 apt-get + automatic Desktop grid shortcuts!)
+          # DiveOS App Hub & Easy Installer (Fixed Prism Launcher Qt6 launcher, VLC & GDebi wrappers)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-store
           #!/usr/bin/env python3
-          import json, os, shutil, stat, subprocess, threading, urllib.request, tkinter as tk
+          import json, os, shutil, subprocess, threading, urllib.request, tkinter as tk
           from tkinter import filedialog
 
           BG_MAIN    = "#f4f9ff"
@@ -1326,9 +1792,9 @@ jobs:
                   ).pack(anchor="w", pady=(8, 0))
 
                   apps = [
-                      ("Prism Launcher (Minecraft)", "Latest official AppImage + Java 17 ready to play", self.install_prism),
+                      ("Prism Launcher (Minecraft)", "Latest official AppImage + Java 17 & Qt6 ready to play", self.install_prism),
                       ("VLC Media Player", "Play any video or audio format smoothly", lambda: self.install_apt("vlc", "VLC Media Player")),
-                      ("GDebi Package GUI", "Double-click .deb installer helper", lambda: self.install_apt("gdebi", "GDebi")),
+                      ("GDebi Package Installer", "Install any .deb package with a graphical prompt", self.install_gdebi_shortcut),
                   ]
                   for title, desc, fn in apps:
                       row = tk.Frame(self, bg=BG_CARD, highlightbackground=BORDER_CLR, highlightthickness=1, padx=16, pady=11)
@@ -1360,6 +1826,11 @@ jobs:
                           f.write(f"[Desktop Entry]\nName={custom_name}\nExec={custom_exec}\nIcon={custom_icon}\nType=Application\nCategories=Application;\n")
                       os.chmod(dst, 0o755)
 
+              def install_gdebi_shortcut(self):
+                  self.pin_to_desktop(custom_name="GDebi Package Installer", custom_exec="diveos-gdebi", custom_icon="system-software-install")
+                  self.set_status("GDebi Package Installer added to Desktop! Opening file picker...")
+                  subprocess.Popen(["diveos-gdebi"])
+
               def ensure_network(self):
                   rc = subprocess.call(["ping", "-4", "-c", "1", "-W", "2", "1.1.1.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                   if rc != 0:
@@ -1369,10 +1840,10 @@ jobs:
 
               def install_apt(self, pkg, label):
                   def worker():
-                      desktop_file = f"/usr/share/applications/{pkg}.desktop"
-                      if os.path.exists(desktop_file):
-                          self.pin_to_desktop(desktop_src=desktop_file)
-                          self.set_status(f"{label} is already installed! Shortcut added to Desktop.")
+                      if pkg == "vlc":
+                          self.pin_to_desktop(custom_name="VLC Media Player", custom_exec="/usr/bin/vlc --vout=x11", custom_icon="vlc")
+                          self.set_status("VLC Media Player added to Desktop! Launching...")
+                          subprocess.Popen(["/usr/bin/vlc", "--vout=x11"])
                           return
 
                       self.set_status(f"Checking internet connection for {label}...")
@@ -1380,40 +1851,25 @@ jobs:
                           self.set_status("No internet connection. Check VirtualBox NAT adapter.")
                           return
 
-                      self.set_status(f"Updating Debian package list for {label}...")
+                      self.set_status(f"Updating package list for {label}...")
                       env = os.environ.copy()
                       env["DEBIAN_FRONTEND"] = "noninteractive"
                       subprocess.run(["sudo", "dpkg", "--configure", "-a"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                      subprocess.run(
-                          ["sudo", "-E", "apt-get", "-o", "Acquire::ForceIPv4=true", "update"],
-                          env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                      )
-
-                      self.set_status(f"Installing {label}...")
+                      subprocess.run(["sudo", "-E", "apt-get", "-o", "Acquire::ForceIPv4=true", "update"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                       res = subprocess.run(
-                          [
-                              "sudo", "-E", "apt-get",
-                              "-o", "Acquire::ForceIPv4=true",
-                              "-o", "Dpkg::Options::=--force-confdef",
-                              "-o", "Dpkg::Options::=--force-confold",
-                              "install", "-y", pkg
-                          ],
+                          ["sudo", "-E", "apt-get", "-o", "Acquire::ForceIPv4=true", "install", "-y", pkg],
                           env=env, capture_output=True, text=True
                       )
                       if res.returncode == 0:
-                          if os.path.exists(desktop_file):
-                              self.pin_to_desktop(desktop_src=desktop_file)
-                          else:
-                              self.pin_to_desktop(custom_name=label, custom_exec=pkg, custom_icon=pkg)
+                          self.pin_to_desktop(custom_name=label, custom_exec=pkg, custom_icon=pkg)
                           self.set_status(f"{label} installed & added to Desktop!")
                       else:
-                          err = (res.stderr or res.stdout or "Unknown apt error").strip().splitlines()
-                          last_err = err[-1][:75] if err else "apt-get returned non-zero"
-                          self.set_status(f"Install failed: {last_err}")
+                          err = (res.stderr or res.stdout or "Unknown error").strip().splitlines()
+                          self.set_status(f"Install failed: {err[-1][:70] if err else 'error'}")
                   threading.Thread(target=worker, daemon=True).start()
 
               def find_prism_url(self):
-                  headers = {"User-Agent": "DiveOS-AppHub/5.2", "Accept": "application/vnd.github+json"}
+                  headers = {"User-Agent": "DiveOS-AppHub/5.3", "Accept": "application/vnd.github+json"}
                   try:
                       req = urllib.request.Request("https://api.github.com/repos/PrismLauncher/PrismLauncher/releases?per_page=5", headers=headers)
                       with urllib.request.urlopen(req, timeout=15) as resp:
@@ -1440,8 +1896,9 @@ jobs:
                       url = self.find_prism_url()
                       os.makedirs(os.path.expanduser("~/Applications"), exist_ok=True)
                       dest = os.path.expanduser("~/Applications/PrismLauncher.AppImage")
+                      wrapper = os.path.expanduser("~/Applications/launch-prism.sh")
                       try:
-                          req = urllib.request.Request(url, headers={"User-Agent": "DiveOS-AppHub/5.2"})
+                          req = urllib.request.Request(url, headers={"User-Agent": "DiveOS-AppHub/5.3"})
                           with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as out:
                               total = int(r.headers.get("Content-Length") or 0)
                               done = 0
@@ -1463,13 +1920,17 @@ jobs:
 
                       if os.path.exists(dest) and os.path.getsize(dest) > 5000000:
                           os.chmod(dest, 0o755)
+                          with open(wrapper, "w") as wf:
+                              wf.write(f"#!/bin/bash\nexport QT_QPA_PLATFORM=xcb\nexport APPIMAGE_EXTRACT_AND_RUN=1\nexec \"{dest}\" --appimage-extract-and-run \"$@\"\n")
+                          os.chmod(wrapper, 0o755)
+
                           os.makedirs(os.path.expanduser("~/.local/share/applications"), exist_ok=True)
                           app_desktop = os.path.expanduser("~/.local/share/applications/prismlauncher.desktop")
                           with open(app_desktop, "w") as f:
-                              f.write(f"[Desktop Entry]\nName=Prism Launcher\nExec={dest} --appimage-extract-and-run\nIcon=applications-games\nType=Application\nCategories=Game;\n")
+                              f.write(f"[Desktop Entry]\nName=Prism Launcher\nExec={wrapper}\nIcon=applications-games\nType=Application\nCategories=Game;\n")
                           self.pin_to_desktop(desktop_src=app_desktop)
                           self.set_status("Prism Launcher installed & added to Desktop! Launching...")
-                          subprocess.Popen([dest, "--appimage-extract-and-run"])
+                          subprocess.Popen([wrapper])
                       else:
                           self.set_status("Prism Launcher download incomplete. Please retry.")
                   threading.Thread(target=worker, daemon=True).start()
@@ -1480,15 +1941,15 @@ jobs:
                       return
                   base = os.path.splitext(os.path.basename(p))[0]
                   if p.endswith(".deb"):
-                      subprocess.Popen(["lxterminal", "-e", f"sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::ForceIPv4=true update && sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::ForceIPv4=true install -y '{p}'; read -p 'Done. Press Enter...'"])
+                      subprocess.Popen(["diveos-gdebi", p])
                   elif p.endswith(".AppImage"):
                       os.makedirs(os.path.expanduser("~/Applications"), exist_ok=True)
                       dst = os.path.expanduser(f"~/Applications/{os.path.basename(p)}")
                       if os.path.abspath(p) != os.path.abspath(dst):
                           shutil.copy2(p, dst)
                       os.chmod(dst, 0o755)
-                      self.pin_to_desktop(custom_name=base, custom_exec=f"'{dst}' --appimage-extract-and-run")
-                      subprocess.Popen([dst, "--appimage-extract-and-run"])
+                      self.pin_to_desktop(custom_name=base, custom_exec=f"env QT_QPA_PLATFORM=xcb '{dst}' --appimage-extract-and-run")
+                      subprocess.Popen(["env", "QT_QPA_PLATFORM=xcb", dst, "--appimage-extract-and-run"])
                   elif p.lower().endswith((".exe", ".msi")):
                       os.makedirs(os.path.expanduser("~/Applications"), exist_ok=True)
                       dst = os.path.expanduser(f"~/Applications/{os.path.basename(p)}")
@@ -1501,7 +1962,7 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-store
 
-          # Desktop Launchers & MIME Associations (Preinstalled apps stay in Dock/Menu; Desktop stays clean for user-installed apps!)
+          # Desktop Launchers & MIME Associations
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/share/applications/diveos-settings.desktop
           [Desktop Entry]
           Name=DiveOS Settings
@@ -1518,6 +1979,24 @@ jobs:
           Icon=/usr/share/diveos/icons/store.png
           Type=Application
           Categories=System;
+          EOF
+
+          cat << "EOF" > diveos-stage/config/includes.chroot/usr/share/applications/diveos-taskmgr.desktop
+          [Desktop Entry]
+          Name=Task Manager
+          Exec=diveos-taskmgr
+          Icon=/usr/share/diveos/icons/taskmgr.png
+          Type=Application
+          Categories=System;
+          EOF
+
+          cat << "EOF" > diveos-stage/config/includes.chroot/usr/share/applications/diveos-terminal.desktop
+          [Desktop Entry]
+          Name=DiveOS Terminal
+          Exec=diveos-terminal
+          Icon=/usr/share/diveos/icons/terminal.png
+          Type=Application
+          Categories=System;TerminalEmulator;
           EOF
 
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/share/applications/diveos-firefox.desktop
@@ -1538,15 +2017,25 @@ jobs:
           Type=Application
           EOF
 
+          cat << "EOF" > diveos-stage/config/includes.chroot/usr/share/applications/diveos-gdebi.desktop
+          [Desktop Entry]
+          Name=GDebi Package Installer
+          Exec=diveos-gdebi %f
+          MimeType=application/vnd.debian.binary-package;
+          Icon=system-software-install
+          Type=Application
+          Categories=System;
+          EOF
+
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/skel/.config/mimeapps.list
           [Default Applications]
           application/x-ms-dos-executable=diveos-wine.desktop
           application/x-msi=diveos-wine.desktop
           application/x-msdownload=diveos-wine.desktop
-          application/vnd.debian.binary-package=gdebi.desktop
+          application/vnd.debian.binary-package=diveos-gdebi.desktop
           EOF
 
-          # Fast, Clean Openbox Autostart (Launches PCManFM Windows-style Desktop Grid, Desktop Sync Watcher, Lightweight Compositor & Dock)
+          # Openbox Autostart
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/autostart
           sudo chown -R user:user /home/user 2>/dev/null || true
           mkdir -p /home/user/Desktop /home/user/Downloads /home/user/Applications
@@ -1589,7 +2078,7 @@ jobs:
           EOF
           chmod +x diveos-stage/config/hooks/normal/0200-diveos-finalize.hook.chroot
 
-      - name: Build DiveOS 5.2 Live ISO inside Debian Bookworm container
+      - name: Build DiveOS 5.3 Live ISO inside Debian Bookworm container
         run: |
           docker run --rm --privileged \
             -v "$GITHUB_WORKSPACE:/workspace" \
@@ -1611,9 +2100,9 @@ jobs:
                 --binary-images iso-hybrid \
                 --archive-areas "main contrib non-free non-free-firmware" \
                 --bootappend-live "boot=live components username=user hostname=diveos timezone=Europe/Bucharest locales=en_US.UTF-8 quiet splash loglevel=3" \
-                --iso-application "DiveOS 5.2" \
+                --iso-application "DiveOS 5.3" \
                 --iso-publisher "DiveOS Project" \
-                --iso-volume "DiveOS-5.2" \
+                --iso-volume "DiveOS-5.3" \
                 --debian-installer false \
                 --memtest none \
                 --apt-recommends false
@@ -1626,11 +2115,11 @@ jobs:
               ls -lh /workspace/DiveOS-amd64.hybrid.iso
             '
 
-      - name: Upload DiveOS 5.2 Full ISO to GitHub Release
+      - name: Upload DiveOS 5.3 Full ISO to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v5.2-latest
-          name: DiveOS 5.2 Full ISO
+          tag_name: v5.3-latest
+          name: DiveOS 5.3 Full ISO
           files: DiveOS-amd64.hybrid.iso
           overwrite: true
           fail_on_unmatched_files: true
