@@ -50,7 +50,7 @@ jobs:
           mkdir -p diveos-stage/config/includes.chroot/etc/skel/.config/libfm
           mkdir -p diveos-stage/config/includes.chroot/etc/skel/Desktop
 
-          # 1. Package List (Includes Qt6 XCB runtime libraries required by Prism Launcher & VLC)
+          # 1. Package List (Includes Qt6 XCB runtime libraries & disk tools for persistent saves)
           cat << "EOF" > diveos-stage/config/package-lists/diveos.list.chroot
           live-boot
           live-config
@@ -106,7 +106,10 @@ jobs:
           vlc-plugin-qt
           vlc-plugin-video-output
           unzip
+          zip
           p7zip-full
+          e2fsprogs
+          fdisk
           zenity
           policykit-1
           sudo
@@ -189,7 +192,7 @@ jobs:
           EOF
           chmod 0440 diveos-stage/config/includes.chroot/etc/sudoers.d/diveos-user
 
-      - name: Stage DiveOS 5.3 modern #4aa8ff UI, desktop quick actions & compositor
+      - name: Stage DiveOS 5.3 modern #4aa8ff UI, desktop quick actions & persistence
         run: |
           # Modern Wallpapers & Anti-Aliased Squircle Icon Generator
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-gen-assets
@@ -299,7 +302,7 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-osd
 
-          # Right-Click Desktop Wallpaper Cycler (Cycles through all DiveOS wallpapers smoothly)
+          # Right-Click Desktop Wallpaper Cycler
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-wallpaper-cycle
           #!/usr/bin/env python3
           import glob, os, subprocess
@@ -317,10 +320,7 @@ jobs:
               raise SystemExit(0)
 
           curr = open(STATE_FILE).read().strip() if os.path.exists(STATE_FILE) else os.path.join(WP_DIR, "diveblue.png")
-          if curr in wps:
-              nxt = wps[(wps.index(curr) + 1) % len(wps)]
-          else:
-              nxt = wps[0]
+          nxt = wps[(wps.index(curr) + 1) % len(wps)] if curr in wps else wps[0]
 
           with open(STATE_FILE, "w") as f:
               f.write(nxt + "\n")
@@ -332,7 +332,7 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-wallpaper-cycle
 
-          # Right-Click Desktop Icon Lock / Unlock Toggle (Snapshots & enforces desktop icon positions)
+          # Right-Click Desktop Icon Lock / Unlock Toggle
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-icon-lock
           #!/usr/bin/env python3
           import os, shutil, subprocess, time
@@ -349,7 +349,6 @@ jobs:
           locked = (open(LOCK_FILE).read().strip() == "1") if os.path.exists(LOCK_FILE) else False
 
           if not locked:
-              # Flush PCManFM's current icon coordinates to disk, snapshot them, and lock
               subprocess.run(["pcmanfm", "--desktop-off"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
               time.sleep(0.25)
               if os.path.exists(ITEMS_FILE):
@@ -365,7 +364,143 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-icon-lock
 
-          # LibFM config so double-clicking ANY desktop app icon launches immediately without script dialogs
+          # Persistent Minecraft World Storage Manager (Binds PrismLauncher & .minecraft/saves to attached disk)
+          cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mc-persist
+          #!/usr/bin/env python3
+          import json, os, shutil, subprocess, sys
+
+          MOUNT_DIR = "/mnt/diveos-persist"
+          PRISM_LOCAL = os.path.expanduser("~/.local/share/PrismLauncher")
+          MC_SAVES_LOCAL = os.path.expanduser("~/.minecraft/saves")
+
+          def get_lsblk():
+              raw = subprocess.getoutput("lsblk -J -o NAME,TYPE,FSTYPE,MOUNTPOINT,LABEL,SIZE,RO")
+              try:
+                  return json.loads(raw).get("blockdevices", [])
+              except Exception:
+                  return []
+
+          def find_existing_mount(devs):
+              # Check if /mnt/diveos-persist is already mounted
+              if os.path.ismount(MOUNT_DIR):
+                  return MOUNT_DIR
+              # Check any writable non-live mount under /mnt or /media
+              for d in devs:
+                  for node in [d] + d.get("children", []):
+                      mp = node.get("mountpoint") or ""
+                      ro = str(node.get("ro", "0")) in ("1", "true", "True")
+                      if mp and not ro and (mp.startswith("/mnt/") or mp.startswith("/media/")):
+                          return mp
+              return None
+
+          def mount_best_partition(devs):
+              valid_fs = {"ext4", "ext3", "ext2", "ntfs", "exfat", "vfat", "btrfs", "xfs"}
+              candidates = []
+              for d in devs:
+                  for node in [d] + d.get("children", []):
+                      fs = (node.get("fstype") or "").lower()
+                      mp = node.get("mountpoint") or ""
+                      ro = str(node.get("ro", "0")) in ("1", "true", "True")
+                      lbl = (node.get("label") or "").upper()
+                      dev_path = "/dev/" + node.get("name", "")
+                      if fs in valid_fs and not mp and not ro and os.path.exists(dev_path):
+                          prio = 0 if ("DIVEOS" in lbl or "PERSIST" in lbl or "SAVE" in lbl) else 1
+                          candidates.append((prio, dev_path))
+              candidates.sort()
+              if not candidates:
+                  return None
+              _, dev_path = candidates[0]
+              subprocess.run(["sudo", "mkdir", "-p", MOUNT_DIR], check=False)
+              rc = subprocess.call(["sudo", "mount", dev_path, MOUNT_DIR])
+              if rc == 0:
+                  subprocess.run(["sudo", "chown", "-R", "1000:1000", MOUNT_DIR], check=False)
+                  return MOUNT_DIR
+              return None
+
+          def find_blank_disk(devs):
+              for d in devs:
+                  if d.get("type") == "disk":
+                      ro = str(d.get("ro", "0")) in ("1", "true", "True")
+                      fs = d.get("fstype") or ""
+                      mp = d.get("mountpoint") or ""
+                      kids = d.get("children") or []
+                      dev_path = "/dev/" + d.get("name", "")
+                      if not ro and not fs and not mp and not kids and os.path.exists(dev_path):
+                          return dev_path, d.get("size", "")
+              return None, None
+
+          def init_blank_disk():
+              devs = get_lsblk()
+              dev_path, _ = find_blank_disk(devs)
+              if not dev_path:
+                  return False, "No unformatted blank disk found. Attach a Virtual Hard Disk in VirtualBox/QEMU first."
+              subprocess.run(["sudo", "bash", "-c", f"echo 'label: dos\n,,L' | sfdisk '{dev_path}'"], check=True)
+              part = f"{dev_path}p1" if "nvme" in dev_path else f"{dev_path}1"
+              subprocess.run(["sudo", "partprobe", dev_path], check=False)
+              subprocess.run(["sudo", "mkfs.ext4", "-F", "-L", "DIVEOS_SAVE", part], check=True)
+              subprocess.run(["sudo", "mkdir", "-p", MOUNT_DIR], check=True)
+              subprocess.run(["sudo", "mount", part, MOUNT_DIR], check=True)
+              subprocess.run(["sudo", "chown", "-R", "1000:1000", MOUNT_DIR], check=True)
+              link_minecraft_dirs(MOUNT_DIR)
+              return True, f"Formatted {part} (DIVEOS_SAVE) and enabled permanent Minecraft world saving!"
+
+          def link_dir(local_path, target_path):
+              os.makedirs(target_path, exist_ok=True)
+              os.makedirs(os.path.dirname(local_path), exist_ok=True)
+              if os.path.islink(local_path):
+                  if os.path.realpath(local_path) == os.path.realpath(target_path):
+                      return
+                  os.unlink(local_path)
+              elif os.path.isdir(local_path):
+                  # Migrate any existing RAM worlds/files to persistent disk before symlinking
+                  for item in os.listdir(local_path):
+                      s = os.path.join(local_path, item)
+                      d = os.path.join(target_path, item)
+                      if not os.path.exists(d):
+                          shutil.move(s, d)
+                  shutil.rmtree(local_path, ignore_errors=True)
+              os.symlink(target_path, local_path)
+
+          def link_minecraft_dirs(base_mount):
+              mc_root = os.path.join(base_mount, "DiveOS-Minecraft")
+              os.makedirs(mc_root, exist_ok=True)
+              link_dir(PRISM_LOCAL, os.path.join(mc_root, "PrismLauncher"))
+              link_dir(MC_SAVES_LOCAL, os.path.join(mc_root, "dot-minecraft-saves"))
+
+          def sync():
+              devs = get_lsblk()
+              mp = find_existing_mount(devs) or mount_best_partition(devs)
+              if mp:
+                  try:
+                      subprocess.run(["sudo", "chown", "-R", "1000:1000", os.path.join(mp, "DiveOS-Minecraft")],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  except Exception:
+                      pass
+                  link_minecraft_dirs(mp)
+                  return True, mp
+              return False, None
+
+          if "--init-disk" in sys.argv:
+              ok, msg = init_blank_disk()
+              print(msg)
+              raise SystemExit(0 if ok else 1)
+          elif "--status" in sys.argv:
+              devs = get_lsblk()
+              ok, mp = sync()
+              blank_dev, blank_sz = find_blank_disk(devs)
+              print(json.dumps({
+                  "persistent": ok,
+                  "mountpoint": mp or "",
+                  "blank_disk": blank_dev or "",
+                  "blank_size": blank_sz or "",
+                  "prism_path": os.path.realpath(PRISM_LOCAL)
+              }))
+          else:
+              sync()
+          EOF
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-mc-persist
+
+          # LibFM config (Mobile support toggles single_click=1 for easy iPhone/Android tapping)
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/xdg/libfm/libfm.conf
           [config]
           quick_exec=1
@@ -375,7 +510,7 @@ jobs:
           EOF
           cp diveos-stage/config/includes.chroot/etc/xdg/libfm/libfm.conf diveos-stage/config/includes.chroot/etc/skel/.config/libfm/libfm.conf
 
-          # PCManFM Desktop Config (Windows-style top-left downward column grid)
+          # PCManFM Desktop Config
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/skel/.config/pcmanfm/diveos/desktop-items-0.conf
           [*]
           wallpaper_mode=stretch
@@ -439,7 +574,6 @@ jobs:
 
           tick = 0
           while True:
-              # 1. Enforce locked icon positions if user dragged an icon while locked
               if is_locked() and os.path.exists(SNAP_FILE) and os.path.exists(ITEMS_FILE):
                   try:
                       snap_txt = open(SNAP_FILE, errors="ignore").read()
@@ -453,7 +587,6 @@ jobs:
                   except Exception:
                       pass
 
-              # 2. Auto-place newly installed user apps onto Desktop every ~2.5s
               if tick % 5 == 0:
                   added_new = False
                   current = scan_all()
@@ -555,7 +688,7 @@ jobs:
           menu.border.width: 1
           EOF
 
-          # Openbox rc.xml (Includes Alt+F1 Start Menu, Ctrl+Shift+Esc Task Manager & Ctrl+Alt+T DiveOS Terminal)
+          # Openbox rc.xml
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/rc.xml
           <?xml version="1.0" encoding="UTF-8"?>
           <openbox_config xmlns="http://openbox.org/3.4/rc" xmlns:xi="http://www.w3.org/2001/XInclude">
@@ -687,7 +820,7 @@ jobs:
           </openbox_config>
           EOF
 
-          # Desktop Right-Click Context Menu (With Next Wallpaper & Lock/Unlock Desktop Icons)
+          # Desktop Right-Click Context Menu
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/menu.xml
           <?xml version="1.0" encoding="UTF-8"?>
           <openbox_menu xmlns="http://openbox.org/3.4/menu">
@@ -699,7 +832,7 @@ jobs:
               <item label="DiveOS App Hub"><action name="Execute"><command>diveos-store</command></action></item>
               <item label="Task Manager"><action name="Execute"><command>diveos-taskmgr</command></action></item>
               <item label="DiveOS Settings"><action name="Execute"><command>diveos-settings</command></action></item>
-              <item label="Toggle Mobile Buttons"><action name="Execute"><command>diveos-mobile-toggle</command></action></item>
+              <item label="Toggle Mobile Support"><action name="Execute"><command>diveos-mobile-toggle</command></action></item>
               <separator/>
               <item label="Firefox Web Browser"><action name="Execute"><command>diveos-firefox</command></action></item>
               <item label="File Manager"><action name="Execute"><command>pcmanfm</command></action></item>
@@ -714,7 +847,7 @@ jobs:
           </openbox_menu>
           EOF
 
-          # Picom Compositor with dnd wintype rule so dragged desktop icons stay 100% visible!
+          # Picom Compositor
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-glass-engine
           #!/bin/bash
           CFG_DIR="$HOME/.config/diveos"
@@ -836,7 +969,7 @@ jobs:
 
       - name: Stage DiveOS 5.3 apps (Start Launcher, Firefox, Task Manager, Terminal, App Hub & Settings)
         run: |
-          # Sleek DiveOS Start / App Launcher Menu (Search + Pinned Grid + All Apps + Power Controls)
+          # DiveOS Start / App Launcher Menu
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-launcher
           #!/usr/bin/env python3
           import glob, os, signal, subprocess, sys, tkinter as tk
@@ -863,7 +996,6 @@ jobs:
           BLUE_PRI = "#4aa8ff"
           BLUE_HOV = "#2b93f5"
           TEXT_PRI = "#0f2942"
-          TEXT_SUB = "#4b6b88"
 
           PINNED = [
               ("App Hub",      "diveos-store",         "/usr/share/diveos/icons/store.png"),
@@ -872,7 +1004,7 @@ jobs:
               ("Files",        "pcmanfm",              "/usr/share/icons/Papirus/48x48/apps/system-file-manager.svg"),
               ("Task Manager", "diveos-taskmgr",       "/usr/share/diveos/icons/taskmgr.png"),
               ("Terminal",     "diveos-terminal",      "/usr/share/diveos/icons/terminal.png"),
-              ("Mobile Pad",   "diveos-mobile-toggle", "/usr/share/diveos/icons/mobile.png"),
+              ("Mobile Mode",  "diveos-mobile-toggle", "/usr/share/diveos/icons/mobile.png"),
               ("Install .deb", "diveos-gdebi",         "/usr/share/diveos/icons/store.png"),
           ]
 
@@ -946,8 +1078,7 @@ jobs:
                   self.search_entry.pack(side="left", fill="x", expand=True, padx=8)
                   self.search_entry.bind("<Return>", self.launch_top_match)
 
-                  self.pinned_lbl = tk.Label(outer, text="Pinned Apps", fg=TEXT_PRI, bg=BG_MAIN, font=("Sans", 10, "bold"))
-                  self.pinned_lbl.pack(anchor="w", pady=(0, 5))
+                  tk.Label(outer, text="Pinned Apps", fg=TEXT_PRI, bg=BG_MAIN, font=("Sans", 10, "bold")).pack(anchor="w", pady=(0, 5))
 
                   self.pinned_box = tk.Frame(outer, bg=BG_CARD, highlightbackground=SUB_BDR, highlightthickness=1, padx=8, pady=8)
                   self.pinned_box.pack(fill="x", pady=(0, 10))
@@ -1058,7 +1189,7 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-launcher
 
-          # Clean Firefox Launcher (No MOZ_DISABLE_CONTENT_SANDBOX warning banner + fast RAM profile)
+          # Clean Firefox Launcher
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-firefox
           #!/bin/bash
           PROF_DIR="/tmp/diveos-ff-profile-$(id -u)"
@@ -1105,10 +1236,10 @@ jobs:
           ln -sf /usr/local/bin/diveos-firefox diveos-stage/config/includes.chroot/usr/local/bin/firefox-esr
           ln -sf /usr/local/bin/diveos-firefox diveos-stage/config/includes.chroot/usr/local/bin/firefox
 
-          # Windows-Style DiveOS Task Manager
+          # DiveOS Task Manager
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-taskmgr
           #!/usr/bin/env python3
-          import os, signal, subprocess, time, tkinter as tk
+          import os, signal, subprocess, tkinter as tk
           from tkinter import ttk
 
           BG_MAIN  = "#f4f9ff"
@@ -1169,9 +1300,7 @@ jobs:
                   try:
                       parts = open("/proc/stat").readline().split()[1:]
                       vals = [int(x) for x in parts[:8]]
-                      idle = vals[3] + vals[4]
-                      total = sum(vals)
-                      return idle, total
+                      return vals[3] + vals[4], sum(vals)
                   except Exception:
                       return 0, 1
 
@@ -1211,7 +1340,6 @@ jobs:
                   top = tk.Frame(self.content, bg=BG_MAIN)
                   top.pack(fill="x", pady=(0, 8))
                   tk.Label(top, text="Processes", fg=TEXT_PRI, bg=BG_MAIN, font=("Sans", 16, "bold")).pack(side="left")
-
                   tk.Button(top, text="End Task", command=self.end_selected, bg="#ef4444", fg="#ffffff",
                             activebackground="#dc2626", relief="flat", padx=14, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="right")
 
@@ -1226,16 +1354,9 @@ jobs:
 
                   cols = ("Name", "PID", "CPU", "Memory", "Status")
                   self.tree = ttk.Treeview(card, columns=cols, show="headings", selectmode="browse")
-                  self.tree.heading("Name", text="App / Process Name")
-                  self.tree.heading("PID", text="PID")
-                  self.tree.heading("CPU", text="CPU %")
-                  self.tree.heading("Memory", text="Memory (MB)")
-                  self.tree.heading("Status", text="Status")
-                  self.tree.column("Name", width=310, anchor="w")
-                  self.tree.column("PID", width=70, anchor="center")
-                  self.tree.column("CPU", width=80, anchor="e")
-                  self.tree.column("Memory", width=105, anchor="e")
-                  self.tree.column("Status", width=95, anchor="center")
+                  for col, w, anc in [("Name", 310, "w"), ("PID", 70, "center"), ("CPU", 80, "e"), ("Memory", 105, "e"), ("Status", 95, "center")]:
+                      self.tree.heading(col, text=col)
+                      self.tree.column(col, width=w, anchor=anc)
 
                   sb = ttk.Scrollbar(card, orient="vertical", command=self.tree.yview)
                   self.tree.configure(yscrollcommand=sb.set)
@@ -1334,7 +1455,8 @@ jobs:
                   items = [
                       ("DiveOS Compositor (Picom)", "Rounded corners & smooth window animations", lambda: subprocess.Popen(["diveos-glass-engine"])),
                       ("Desktop App Grid Sync", "Places newly installed apps & enforces icon lock", lambda: subprocess.Popen(["diveos-desktop-sync"])),
-                      ("Mobile Touch Buttons", "Floating on-screen controls for touch / mobile streaming", lambda: subprocess.Popen(["diveos-mobile-toggle"])),
+                      ("Mobile Touch Support", "Toggle iPhone / Android touch overlay & single-tap mode", lambda: subprocess.Popen(["diveos-mobile-toggle"])),
+                      ("Minecraft Persistent Storage", "Sync Prism Launcher & worlds to persistent disk", lambda: subprocess.Popen(["diveos-mc-persist"])),
                   ]
                   for title, desc, fn in items:
                       row = tk.Frame(self.content, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1, padx=16, pady=12)
@@ -1342,7 +1464,7 @@ jobs:
                       left = tk.Frame(row, bg=BG_CARD); left.pack(side="left")
                       tk.Label(left, text=title, fg=TEXT_PRI, bg=BG_CARD, font=("Sans", 10, "bold")).pack(anchor="w")
                       tk.Label(left, text=desc, fg=TEXT_SUB, bg=BG_CARD, font=("Sans", 9)).pack(anchor="w")
-                      tk.Button(row, text="Restart / Toggle", command=fn, bg=BLUE_PRI, fg="#ffffff", relief="flat", padx=12, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="right")
+                      tk.Button(row, text="Run / Toggle", command=fn, bg=BLUE_PRI, fg="#ffffff", relief="flat", padx=12, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="right")
 
               def tick(self):
                   cpu = self.get_cpu_pct()
@@ -1367,7 +1489,7 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-taskmgr
 
-          # Custom Modern DiveOS Terminal (Matches #4aa8ff UI)
+          # Custom Modern DiveOS Terminal
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-terminal
           #!/usr/bin/env python3
           import fcntl, os, pty, re, select, struct, subprocess, sys, termios, threading, tkinter as tk
@@ -1517,7 +1639,7 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-terminal
 
-          # GDebi Smart GUI Wrapper (Opens file dialog automatically when launched from Desktop/Menu)
+          # GDebi Smart GUI Wrapper
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-gdebi
           #!/bin/bash
           FILE="$1"
@@ -1529,50 +1651,84 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-gdebi
 
-          # Mobile Touch Controls Overlay
+          # Device-Aware Mobile Touch Controls Overlay (Supports iPhone & Android profiles!)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-pad
           #!/usr/bin/env python3
           import json, os, subprocess, tkinter as tk
 
-          CFG_PATH = os.path.expanduser("~/.config/diveos/mobile_buttons.json")
-          DEFAULT_BUTTONS = [
-              {"label": "W",     "key": "w",       "x": 110,  "y": 420, "w": 64,  "h": 64},
-              {"label": "A",     "key": "a",       "x": 40,   "y": 490, "w": 64,  "h": 64},
-              {"label": "S",     "key": "s",       "x": 110,  "y": 490, "w": 64,  "h": 64},
-              {"label": "D",     "key": "d",       "x": 180,  "y": 490, "w": 64,  "h": 64},
-              {"label": "SPACE", "key": "space",   "x": 1060, "y": 490, "w": 115, "h": 64},
-              {"label": "SHIFT", "key": "Shift_L", "x": 1060, "y": 415, "w": 115, "h": 64},
-              {"label": "E",     "key": "e",       "x": 985,  "y": 450, "w": 64,  "h": 64},
-              {"label": "ESC",   "key": "Escape",  "x": 40,   "y": 40,  "w": 72,  "h": 44},
-          ]
+          CFG_DIR   = os.path.expanduser("~/.config/diveos")
+          STATE_CFG = os.path.join(CFG_DIR, "ui_state.json")
 
-          def load_buttons():
-              os.makedirs(os.path.dirname(CFG_PATH), exist_ok=True)
-              if not os.path.exists(CFG_PATH):
-                  with open(CFG_PATH, "w") as f:
-                      json.dump(DEFAULT_BUTTONS, f, indent=2)
-                  return DEFAULT_BUTTONS
-              with open(CFG_PATH) as f:
+          def get_device():
+              if os.path.exists(STATE_CFG):
+                  try:
+                      return json.load(open(STATE_CFG)).get("mobile_device", "iphone")
+                  except Exception:
+                      pass
+              return "iphone"
+
+          def default_buttons(device):
+              if device == "android":
+                  # Android layout: clears status bar & bottom gesture/nav bar, adds Back key
+                  return [
+                      {"label": "W",     "key": "w",       "x": 115,  "y": 385, "w": 66,  "h": 66},
+                      {"label": "A",     "key": "a",       "x": 42,   "y": 458, "w": 66,  "h": 66},
+                      {"label": "S",     "key": "s",       "x": 115,  "y": 458, "w": 66,  "h": 66},
+                      {"label": "D",     "key": "d",       "x": 188,  "y": 458, "w": 66,  "h": 66},
+                      {"label": "JUMP",  "key": "space",   "x": 1055, "y": 458, "w": 120, "h": 66},
+                      {"label": "SNEAK", "key": "Shift_L", "x": 1055, "y": 382, "w": 120, "h": 66},
+                      {"label": "E",     "key": "e",       "x": 978,  "y": 420, "w": 66,  "h": 66},
+                      {"label": "BACK",  "key": "Escape",  "x": 42,   "y": 52,  "w": 82,  "h": 48},
+                  ]
+              # iPhone layout: clears Dynamic Island/notch & bottom Home Indicator, larger thumb buttons + L/R click
+              return [
+                  {"label": "W",       "key": "w",       "x": 125,  "y": 375, "w": 70,  "h": 70},
+                  {"label": "A",       "key": "a",       "x": 48,   "y": 452, "w": 70,  "h": 70},
+                  {"label": "S",       "key": "s",       "x": 125,  "y": 452, "w": 70,  "h": 70},
+                  {"label": "D",       "key": "d",       "x": 202,  "y": 452, "w": 70,  "h": 70},
+                  {"label": "SPACE",   "key": "space",   "x": 1040, "y": 452, "w": 126, "h": 70},
+                  {"label": "SHIFT",   "key": "Shift_L", "x": 1040, "y": 372, "w": 126, "h": 70},
+                  {"label": "L-CLK",   "key": "BTN_1",   "x": 955,  "y": 372, "w": 76,  "h": 70},
+                  {"label": "R-CLK",   "key": "BTN_3",   "x": 955,  "y": 452, "w": 76,  "h": 70},
+                  {"label": "E",       "key": "e",       "x": 872,  "y": 452, "w": 74,  "h": 70},
+                  {"label": "ESC",     "key": "Escape",  "x": 54,   "y": 64,  "w": 82,  "h": 50},
+              ]
+
+          def cfg_path_for(device):
+              return os.path.join(CFG_DIR, f"mobile_buttons_{device}.json")
+
+          def load_buttons(device):
+              os.makedirs(CFG_DIR, exist_ok=True)
+              path = cfg_path_for(device)
+              if not os.path.exists(path):
+                  btns = default_buttons(device)
+                  with open(path, "w") as f:
+                      json.dump(btns, f, indent=2)
+                  return btns
+              with open(path) as f:
                   return json.load(f)
 
-          def save_buttons(btns):
-              os.makedirs(os.path.dirname(CFG_PATH), exist_ok=True)
-              with open(CFG_PATH, "w") as f:
+          def save_buttons(device, btns):
+              os.makedirs(CFG_DIR, exist_ok=True)
+              with open(cfg_path_for(device), "w") as f:
                   json.dump(btns, f, indent=2)
 
           class OverlayButton(tk.Toplevel):
-              def __init__(self, master, data, all_btns):
+              def __init__(self, master, data, all_btns, device):
                   super().__init__(master)
                   self.data = data
                   self.all_btns = all_btns
+                  self.device = device
                   self.overrideredirect(True)
                   self.attributes("-topmost", True)
-                  self.attributes("-alpha", 0.86)
+                  self.attributes("-alpha", 0.88 if device == "iphone" else 0.85)
                   self.configure(bg="#ffffff")
                   self.geometry(f"{data['w']}x{data['h']}+{data['x']}+{data['y']}")
 
+                  base_bg = "#3b9eff" if device == "iphone" else "#0ea5e9"
+                  self.base_bg = base_bg
                   self.lbl = tk.Label(
-                      self, text=data["label"], bg="#4aa8ff", fg="#ffffff",
+                      self, text=data["label"], bg=base_bg, fg="#ffffff",
                       font=("Sans", 11, "bold"), relief="flat", bd=0,
                       highlightbackground="#ffffff", highlightthickness=2
                   )
@@ -1589,14 +1745,18 @@ jobs:
 
               def toggle_move(self, _e):
                   self.drag_mode = not self.drag_mode
-                  self.lbl.configure(bg="#f59e0b" if self.drag_mode else "#4aa8ff")
+                  self.lbl.configure(bg="#f59e0b" if self.drag_mode else self.base_bg)
 
               def on_press(self, e):
                   if self.drag_mode:
                       self._sx, self._sy = e.x, e.y
                   else:
                       self.lbl.configure(bg="#197ce0", fg="#ffffff")
-                      subprocess.Popen(["xdotool", "keydown", self.data["key"]])
+                      k = self.data["key"]
+                      if k.startswith("BTN_"):
+                          subprocess.Popen(["xdotool", "mousedown", k.split("_", 1)[1]])
+                      else:
+                          subprocess.Popen(["xdotool", "keydown", k])
 
               def on_drag(self, e):
                   if self.drag_mode:
@@ -1604,40 +1764,84 @@ jobs:
                       ny = self.winfo_y() + e.y - self._sy
                       self.geometry(f"+{nx}+{ny}")
                       self.data["x"], self.data["y"] = nx, ny
-                      save_buttons(self.all_btns)
+                      save_buttons(self.device, self.all_btns)
 
               def on_release(self, _e):
                   if not self.drag_mode:
-                      self.lbl.configure(bg="#4aa8ff", fg="#ffffff")
-                      subprocess.Popen(["xdotool", "keyup", self.data["key"]])
+                      self.lbl.configure(bg=self.base_bg, fg="#ffffff")
+                      k = self.data["key"]
+                      if k.startswith("BTN_"):
+                          subprocess.Popen(["xdotool", "mouseup", k.split("_", 1)[1]])
+                      else:
+                          subprocess.Popen(["xdotool", "keyup", k])
 
+          device = get_device()
           root = tk.Tk()
           root.withdraw()
-          buttons = load_buttons()
+          buttons = load_buttons(device)
           for b in buttons:
-              OverlayButton(root, b, buttons)
+              OverlayButton(root, b, buttons, device)
           root.mainloop()
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-pad
 
+          # Mobile Support Toggle Helper (Syncs Settings state, single-tap desktop icons & overlay)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-toggle
-          #!/bin/bash
-          if pgrep -f "diveos-mobile-pad" >/dev/null; then
-            pkill -f "diveos-mobile-pad"
-          else
-            diveos-mobile-pad &
-          fi
+          #!/usr/bin/env python3
+          import json, os, re, subprocess, sys, time
+
+          CFG_DIR   = os.path.expanduser("~/.config/diveos")
+          STATE_CFG = os.path.join(CFG_DIR, "ui_state.json")
+          LIBFM_CFG = os.path.expanduser("~/.config/libfm/libfm.conf")
+          os.makedirs(CFG_DIR, exist_ok=True)
+          os.makedirs(os.path.dirname(LIBFM_CFG), exist_ok=True)
+
+          state = {}
+          if os.path.exists(STATE_CFG):
+              try:
+                  state = json.load(open(STATE_CFG))
+              except Exception:
+                  pass
+
+          if "--on" in sys.argv:
+              enabled = True
+          elif "--off" in sys.argv:
+              enabled = False
+          else:
+              enabled = not bool(state.get("mobile_enabled", False))
+
+          device = state.get("mobile_device", "iphone")
+          state["mobile_enabled"] = enabled
+          state.setdefault("mobile_device", device)
+          json.dump(state, open(STATE_CFG, "w"), indent=2)
+
+          # Toggle single-tap desktop icon activation for touch screens
+          libfm_txt = open(LIBFM_CFG).read() if os.path.exists(LIBFM_CFG) else "[config]\nquick_exec=1\nsingle_click=0\nconfirm_del=1\nterminal=diveos-terminal\n"
+          sc_val = "1" if enabled else "0"
+          if "single_click=" in libfm_txt:
+              libfm_txt = re.sub(r"single_click=\d", f"single_click={sc_val}", libfm_txt)
+          else:
+              libfm_txt += f"\nsingle_click={sc_val}\n"
+          open(LIBFM_CFG, "w").write(libfm_txt)
+
+          subprocess.run(["pkill", "-f", "diveos-mobile-pad"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          if enabled:
+              time.sleep(0.15)
+              subprocess.Popen(["diveos-mobile-pad"], start_new_session=True)
+              lbl = "iPhone" if device == "iphone" else "Android"
+              subprocess.Popen(["diveos-osd", f"Mobile Support: ON ({lbl})"])
+          else:
+              subprocess.Popen(["diveos-osd", "Mobile Support: OFF"])
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-toggle
 
-          # 14-Setting DiveOS Control Center
+          # DiveOS Control Center (Includes Mobile Support iPhone/Android Toggle + Minecraft Saves Manager)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-settings
           #!/usr/bin/env python3
-          import json, os, re, subprocess, tkinter as tk
-          from tkinter import filedialog
+          import glob, json, os, re, shutil, subprocess, threading, tkinter as tk
+          from tkinter import filedialog, messagebox
 
           CFG_DIR    = os.path.expanduser("~/.config/diveos")
-          MOBILE_CFG = os.path.join(CFG_DIR, "mobile_buttons.json")
           STATE_CFG  = os.path.join(CFG_DIR, "ui_state.json")
 
           DEFAULT_STATE = {
@@ -1651,6 +1855,8 @@ jobs:
               "glass": True,
               "clock_24h": True,
               "clock_sec": False,
+              "mobile_enabled": False,
+              "mobile_device": "iphone",
           }
 
           def load_state():
@@ -1674,7 +1880,7 @@ jobs:
                   super().__init__()
                   self.state = load_state()
                   self.title("DiveOS Settings")
-                  self.geometry("920x620")
+                  self.geometry("940x640")
                   self.active_tab = "Appearance & Theme"
                   self.build_shell()
 
@@ -1696,7 +1902,7 @@ jobs:
                   p = self.palette()
                   self.configure(bg=p["bg"])
 
-                  sidebar = tk.Frame(self, bg=p["side"], width=225, highlightbackground=p["border"], highlightthickness=1)
+                  sidebar = tk.Frame(self, bg=p["side"], width=230, highlightbackground=p["border"], highlightthickness=1)
                   sidebar.pack(side="left", fill="y")
                   sidebar.pack_propagate(False)
 
@@ -1713,23 +1919,25 @@ jobs:
                       ("Appearance & Theme", self.show_appearance),
                       ("Window & Dock", self.show_window_dock),
                       ("Wallpapers & Effects", self.show_wallpapers_glass),
+                      ("Mobile Support", self.show_mobile),
+                      ("Minecraft Saves", self.show_minecraft),
                       ("Mouse & Display", self.show_display),
                       ("Sound, Time & Net", self.show_system),
-                      ("Mobile Buttons", self.show_mobile),
                   ]
                   for label, cmd in tabs:
                       btn = tk.Button(
                           sidebar, text=label, command=cmd, anchor="w",
                           bg=p["side"], fg=p["text"], activebackground=p["acc"], activeforeground="#ffffff",
-                          relief="flat", padx=14, pady=10, font=("Sans", 10, "bold"), cursor="hand2"
+                          relief="flat", padx=14, pady=9, font=("Sans", 10, "bold"), cursor="hand2"
                       )
-                      btn.pack(fill="x", padx=12, pady=3)
+                      btn.pack(fill="x", padx=12, pady=2)
                       self.nav_buttons[label] = btn
 
                   dict(tabs).get(self.active_tab, self.show_appearance)()
 
               def clear(self, tab_name):
                   self.active_tab = tab_name
+                  self.state = load_state()
                   p = self.palette()
                   for lbl, btn in self.nav_buttons.items():
                       btn.configure(bg=p["acc"] if lbl == tab_name else p["side"], fg="#ffffff" if lbl == tab_name else p["text"])
@@ -2011,6 +2219,205 @@ jobs:
                   if fp:
                       self.set_wallpaper(fp)
 
+              def toggle_mobile_support(self):
+                  new_val = not bool(self.state.get("mobile_enabled", False))
+                  self.state["mobile_enabled"] = new_val
+                  save_state(self.state)
+                  subprocess.run(["diveos-mobile-toggle", "--on" if new_val else "--off"], check=False)
+                  self.show_mobile()
+
+              def select_mobile_device(self, dev):
+                  self.state["mobile_device"] = dev
+                  save_state(self.state)
+                  if self.state.get("mobile_enabled", False):
+                      subprocess.run(["diveos-mobile-toggle", "--on"], check=False)
+                  else:
+                      lbl = "iPhone" if dev == "iphone" else "Android"
+                      subprocess.Popen(["diveos-osd", f"Mobile Device: {lbl}"])
+                  self.show_mobile()
+
+              def show_mobile(self):
+                  self.clear("Mobile Support")
+                  p = self.palette()
+                  enabled = bool(self.state.get("mobile_enabled", False))
+                  device = self.state.get("mobile_device", "iphone")
+
+                  tk.Label(self.content, text="Mobile Support (iPhone & Android)", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 4))
+                  tk.Label(self.content, text="Enables single-tap desktop icons and device-calibrated on-screen touch controls.", fg=p["sub"], bg=p["bg"]).pack(anchor="w", pady=(0, 6))
+
+                  c1, p = self.card()
+                  row1 = tk.Frame(c1, bg=p["card"]); row1.pack(fill="x")
+                  left1 = tk.Frame(row1, bg=p["card"]); left1.pack(side="left")
+                  tk.Label(left1, text="Mobile Support Mode", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w")
+                  tk.Label(left1, text="Toggle touch controls & single-tap icon launching ON or OFF", fg=p["sub"], bg=p["card"], font=("Sans", 9)).pack(anchor="w")
+
+                  tog_txt = "Mobile Support: ON" if enabled else "Mobile Support: OFF"
+                  tog_bg  = "#10b981" if enabled else p["side"]
+                  tog_fg  = "#ffffff" if enabled else p["text"]
+                  tk.Button(row1, text=tog_txt, command=self.toggle_mobile_support,
+                            bg=tog_bg, fg=tog_fg, relief="flat", padx=16, pady=8, font=("Sans", 10, "bold"), cursor="hand2").pack(side="right")
+
+                  c2, p = self.card()
+                  tk.Label(c2, text="Select Your Mobile Device", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  dev_row = tk.Frame(c2, bg=p["card"]); dev_row.pack(anchor="w")
+                  tk.Button(dev_row, text="iPhone (iOS Safe Area + Left/Right Click)",
+                            command=lambda: self.select_mobile_device("iphone"),
+                            bg=p["acc"] if device == "iphone" else p["side"],
+                            fg="#ffffff" if device == "iphone" else p["text"],
+                            relief="flat", padx=14, pady=8, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
+                  tk.Button(dev_row, text="Android (Gesture Bar Safe Area + Back Key)",
+                            command=lambda: self.select_mobile_device("android"),
+                            bg=p["acc"] if device == "android" else p["side"],
+                            fg="#ffffff" if device == "android" else p["text"],
+                            relief="flat", padx=14, pady=8, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left")
+
+                  dev_cfg = os.path.join(CFG_DIR, f"mobile_buttons_{device}.json")
+                  if not os.path.exists(dev_cfg):
+                      subprocess.run(["python3", "-c", f"import importlib.machinery, importlib.util; loader = importlib.machinery.SourceFileLoader('mp', '/usr/local/bin/diveos-mobile-pad'); spec = importlib.util.spec_from_loader('mp', loader); mod = importlib.util.module_from_spec(spec); import json, os; os.makedirs('{CFG_DIR}', exist_ok=True)"], check=False)
+                      # Trigger default creation cleanly
+                      default_btns = [
+                          {"label": "W", "key": "w", "x": 125, "y": 375, "w": 70, "h": 70},
+                          {"label": "A", "key": "a", "x": 48, "y": 452, "w": 70, "h": 70},
+                          {"label": "S", "key": "s", "x": 125, "y": 452, "w": 70, "h": 70},
+                          {"label": "D", "key": "d", "x": 202, "y": 452, "w": 70, "h": 70},
+                          {"label": "SPACE", "key": "space", "x": 1040, "y": 452, "w": 126, "h": 70},
+                          {"label": "SHIFT", "key": "Shift_L", "x": 1040, "y": 372, "w": 126, "h": 70},
+                      ]
+                      json.dump(default_btns, open(dev_cfg, "w"), indent=2)
+
+                  btns = json.load(open(dev_cfg))
+                  add_bar = tk.Frame(self.content, bg=p["card"], highlightbackground=p["border"], highlightthickness=1, padx=12, pady=7)
+                  add_bar.pack(fill="x", pady=5)
+                  tk.Label(add_bar, text=f"Customize {device.title()} Buttons (Right-click any button on screen to drag):", fg=p["text"], bg=p["card"], font=("Sans", 9, "bold")).pack(side="left")
+                  lbl_e = tk.Entry(add_bar, width=6, bg=p["side"], fg=p["text"], relief="flat"); lbl_e.insert(0, "F"); lbl_e.pack(side="left", padx=6)
+                  key_e = tk.Entry(add_bar, width=8, bg=p["side"], fg=p["text"], relief="flat"); key_e.insert(0, "f"); key_e.pack(side="left", padx=4)
+
+                  def reload_pad():
+                      json.dump(btns, open(dev_cfg, "w"), indent=2)
+                      if self.state.get("mobile_enabled", False):
+                          subprocess.run(["diveos-mobile-toggle", "--on"], check=False)
+
+                  def add_btn():
+                      btns.append({"label": lbl_e.get(), "key": key_e.get(), "x": 320, "y": 280, "w": 68, "h": 68})
+                      reload_pad(); self.show_mobile()
+
+                  tk.Button(add_bar, text="+ Add", command=add_btn, bg=p["acc"], fg="#ffffff", relief="flat", padx=10, pady=4, font=("Sans", 9, "bold")).pack(side="right")
+
+                  list_frame = tk.Frame(self.content, bg=p["card"], highlightbackground=p["border"], highlightthickness=1, padx=12, pady=6)
+                  list_frame.pack(fill="both", expand=True)
+
+                  for i, b in enumerate(btns[:6]):
+                      row = tk.Frame(list_frame, bg=p["card"]); row.pack(fill="x", pady=2)
+                      tk.Label(row, text=f"{b['label']} [{b['key']}]", width=13, anchor="w", fg=p["acc"], bg=p["card"], font=("Sans", 9, "bold")).pack(side="left")
+                      w_scale = tk.Scale(row, from_=40, to=180, orient="horizontal", length=105, bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0)
+                      w_scale.set(b["w"]); w_scale.pack(side="left", padx=4)
+                      h_scale = tk.Scale(row, from_=36, to=140, orient="horizontal", length=105, bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0)
+                      h_scale.set(b["h"]); h_scale.pack(side="left", padx=4)
+                      tk.Button(row, text="Apply", command=lambda idx=i, ws=w_scale, hs=h_scale: (btns[idx].update({"w": ws.get(), "h": hs.get()}), reload_pad()),
+                                bg=p["side"], fg=p["acc"], relief="flat", padx=9, font=("Sans", 8, "bold")).pack(side="left", padx=4)
+                      tk.Button(row, text="X", command=lambda idx=i: (btns.pop(idx), reload_pad(), self.show_mobile()),
+                                bg="#ffe4e6", fg="#be123c", relief="flat", padx=7, font=("Sans", 8, "bold")).pack(side="right")
+
+              def find_minecraft_worlds(self):
+                  worlds = []
+                  patterns = [
+                      os.path.expanduser("~/.local/share/PrismLauncher/instances/*/minecraft/saves/*"),
+                      os.path.expanduser("~/.local/share/PrismLauncher/instances/*/.minecraft/saves/*"),
+                      os.path.expanduser("~/.minecraft/saves/*"),
+                  ]
+                  seen = set()
+                  for pat in patterns:
+                      for path in sorted(glob.glob(pat)):
+                          real = os.path.realpath(path)
+                          if os.path.isdir(path) and real not in seen:
+                              seen.add(real)
+                              parts = path.split(os.sep)
+                              inst = "Default"
+                              if "instances" in parts:
+                                  idx = parts.index("instances")
+                                  if idx + 1 < len(parts):
+                                      inst = parts[idx + 1]
+                              total_b = 0
+                              for root, _, files in os.walk(path):
+                                  for fn in files:
+                                      try:
+                                          total_b += os.path.getsize(os.path.join(root, fn))
+                                      except Exception:
+                                          pass
+                              worlds.append({
+                                  "name": os.path.basename(path),
+                                  "instance": inst,
+                                  "path": path,
+                                  "size_mb": total_b / (1024.0 * 1024.0),
+                              })
+                  return worlds
+
+              def init_virtual_disk_ui(self):
+                  res = subprocess.run(["diveos-mc-persist", "--init-disk"], capture_output=True, text=True)
+                  if res.returncode == 0:
+                      messagebox.showinfo("DiveOS Storage", res.stdout.strip())
+                  else:
+                      messagebox.showwarning("DiveOS Storage", (res.stderr or res.stdout).strip())
+                  self.show_minecraft()
+
+              def delete_mc_world(self, world_path, world_name):
+                  if not messagebox.askyesno("Delete Minecraft World", f"Permanently delete '{world_name}'?\n\nThis removes the world from persistent storage and cannot be undone."):
+                      return
+                  shutil.rmtree(world_path, ignore_errors=True)
+                  subprocess.Popen(["diveos-osd", f"Deleted World: {world_name}"])
+                  self.show_minecraft()
+
+              def backup_mc_world(self, world_path, world_name):
+                  dl = os.path.expanduser("~/Downloads")
+                  os.makedirs(dl, exist_ok=True)
+                  safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in world_name)
+                  out_zip = os.path.join(dl, f"{safe}-backup")
+                  shutil.make_archive(out_zip, "zip", world_path)
+                  subprocess.Popen(["diveos-osd", f"Saved {safe}-backup.zip to Downloads"])
+
+              def show_minecraft(self):
+                  self.clear("Minecraft Saves")
+                  p = self.palette()
+                  tk.Label(self.content, text="Permanent Minecraft World Storage", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 4))
+                  tk.Label(self.content, text="Worlds save permanently to your attached disk and can be deleted anytime here or in-game.", fg=p["sub"], bg=p["bg"]).pack(anchor="w", pady=(0, 6))
+
+                  st_raw = subprocess.getoutput("diveos-mc-persist --status")
+                  try:
+                      st = json.loads(st_raw)
+                  except Exception:
+                      st = {"persistent": False, "mountpoint": "", "blank_disk": "", "blank_size": ""}
+
+                  c1, p = self.card()
+                  if st.get("persistent"):
+                      tk.Label(c1, text=f"Persistent Storage: ACTIVE ({st.get('mountpoint')})", fg="#10b981", bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w")
+                      tk.Label(c1, text=f"Prism Launcher & Minecraft saves are stored at: {st.get('prism_path')}", fg=p["sub"], bg=p["card"], font=("Sans", 9)).pack(anchor="w", pady=(2, 6))
+                  else:
+                      tk.Label(c1, text="Persistent Storage: RAM-Only Live Mode (No writable disk mounted yet)", fg="#f59e0b", bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w")
+                      tk.Label(c1, text="Attach a Virtual Hard Disk in VirtualBox/QEMU or plug in a USB drive so Minecraft worlds save permanently.", fg=p["sub"], bg=p["card"], font=("Sans", 9)).pack(anchor="w", pady=(2, 6))
+
+                  btn_r = tk.Frame(c1, bg=p["card"]); btn_r.pack(anchor="w")
+                  tk.Button(btn_r, text="Re-Scan & Link Storage", command=lambda: (subprocess.run(["diveos-mc-persist"]), self.show_minecraft()),
+                            bg=p["acc"], fg="#ffffff", relief="flat", padx=12, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
+                  if st.get("blank_disk"):
+                      tk.Button(btn_r, text=f"Format & Enable Blank Disk ({st['blank_disk']} - {st['blank_size']})",
+                                command=self.init_virtual_disk_ui,
+                                bg="#10b981", fg="#ffffff", relief="flat", padx=12, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left")
+
+                  c2, p = self.card()
+                  tk.Label(c2, text="Saved Minecraft Worlds (Delete or Backup)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  worlds = self.find_minecraft_worlds()
+                  if not worlds:
+                      tk.Label(c2, text="No Minecraft worlds found yet. Create a world in Prism Launcher and it will appear here!", fg=p["sub"], bg=p["card"], font=("Sans", 9)).pack(anchor="w", pady=6)
+                  else:
+                      for w in worlds[:8]:
+                          row = tk.Frame(c2, bg=p["side"], padx=10, pady=7)
+                          row.pack(fill="x", pady=3)
+                          tk.Label(row, text=f"{w['name']}  ({w['instance']} • {w['size_mb']:.1f} MB)", fg=p["text"], bg=p["side"], font=("Sans", 9, "bold")).pack(side="left")
+                          tk.Button(row, text="Delete World", command=lambda wp=w["path"], wn=w["name"]: self.delete_mc_world(wp, wn),
+                                    bg="#ef4444", fg="#ffffff", relief="flat", padx=10, pady=4, font=("Sans", 8, "bold"), cursor="hand2").pack(side="right", padx=(6, 0))
+                          tk.Button(row, text="Backup .zip", command=lambda wp=w["path"], wn=w["name"]: self.backup_mc_world(wp, wn),
+                                    bg=p["acc"], fg="#ffffff", relief="flat", padx=10, pady=4, font=("Sans", 8, "bold"), cursor="hand2").pack(side="right")
+
               def show_display(self):
                   self.clear("Mouse & Display")
                   p = self.palette()
@@ -2083,64 +2490,11 @@ jobs:
                   res = subprocess.getoutput("ping -c 2 -W 2 1.1.1.1 | tail -n 2")
                   self.ping_lbl.config(text=res)
 
-              def show_mobile(self):
-                  self.clear("Mobile Buttons")
-                  p = self.palette()
-                  tk.Label(self.content, text="14. Mobile Touch Controls & Button Resizer", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 4))
-                  tk.Label(self.content, text="Right-click any floating button on screen to drag & reposition it.", fg=p["sub"], bg=p["bg"]).pack(anchor="w", pady=(0, 8))
-
-                  top_row = tk.Frame(self.content, bg=p["bg"]); top_row.pack(fill="x", pady=4)
-                  tk.Button(top_row, text="Launch Overlay", command=lambda: subprocess.Popen(["diveos-mobile-pad"]),
-                            bg=p["acc"], fg="#ffffff", relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
-                  tk.Button(top_row, text="Close Overlay", command=lambda: subprocess.Popen(["pkill", "-f", "diveos-mobile-pad"]),
-                            bg="#e11d48", fg="#ffffff", relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left")
-
-                  os.makedirs(os.path.dirname(MOBILE_CFG), exist_ok=True)
-                  if not os.path.exists(MOBILE_CFG):
-                      subprocess.Popen(["diveos-mobile-pad"])
-                      self.after(350, self.show_mobile)
-                      return
-
-                  btns = json.load(open(MOBILE_CFG))
-                  add_bar = tk.Frame(self.content, bg=p["card"], highlightbackground=p["border"], highlightthickness=1, padx=12, pady=8)
-                  add_bar.pack(fill="x", pady=8)
-                  tk.Label(add_bar, text="Label:", fg=p["text"], bg=p["card"], font=("Sans", 9, "bold")).pack(side="left")
-                  lbl_e = tk.Entry(add_bar, width=7, bg=p["side"], fg=p["text"], relief="flat"); lbl_e.insert(0, "F"); lbl_e.pack(side="left", padx=6)
-                  tk.Label(add_bar, text="Key:", fg=p["text"], bg=p["card"], font=("Sans", 9, "bold")).pack(side="left")
-                  key_e = tk.Entry(add_bar, width=9, bg=p["side"], fg=p["text"], relief="flat"); key_e.insert(0, "f"); key_e.pack(side="left", padx=6)
-
-                  def reload_pad():
-                      json.dump(btns, open(MOBILE_CFG, "w"), indent=2)
-                      if subprocess.call(["pgrep", "-f", "diveos-mobile-pad"], stdout=subprocess.DEVNULL) == 0:
-                          subprocess.Popen(["pkill", "-f", "diveos-mobile-pad"])
-                          self.after(180, lambda: subprocess.Popen(["diveos-mobile-pad"]))
-
-                  def add_btn():
-                      btns.append({"label": lbl_e.get(), "key": key_e.get(), "x": 320, "y": 280, "w": 64, "h": 64})
-                      reload_pad(); self.show_mobile()
-
-                  tk.Button(add_bar, text="+ Add Button", command=add_btn, bg=p["acc"], fg="#ffffff", relief="flat", padx=12, pady=4, font=("Sans", 9, "bold")).pack(side="right")
-
-                  list_frame = tk.Frame(self.content, bg=p["card"], highlightbackground=p["border"], highlightthickness=1, padx=12, pady=8)
-                  list_frame.pack(fill="both", expand=True)
-
-                  for i, b in enumerate(btns):
-                      row = tk.Frame(list_frame, bg=p["card"]); row.pack(fill="x", pady=3)
-                      tk.Label(row, text=f"{b['label']} [{b['key']}]", width=14, anchor="w", fg=p["acc"], bg=p["card"], font=("Sans", 9, "bold")).pack(side="left")
-                      w_scale = tk.Scale(row, from_=40, to=180, orient="horizontal", length=110, bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0, label="W")
-                      w_scale.set(b["w"]); w_scale.pack(side="left", padx=4)
-                      h_scale = tk.Scale(row, from_=36, to=140, orient="horizontal", length=110, bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0, label="H")
-                      h_scale.set(b["h"]); h_scale.pack(side="left", padx=4)
-                      tk.Button(row, text="Apply", command=lambda idx=i, ws=w_scale, hs=h_scale: (btns[idx].update({"w": ws.get(), "h": hs.get()}), reload_pad()),
-                                bg=p["side"], fg=p["acc"], relief="flat", padx=10, font=("Sans", 9, "bold")).pack(side="left", padx=4)
-                      tk.Button(row, text="X", command=lambda idx=i: (btns.pop(idx), reload_pad(), self.show_mobile()),
-                                bg="#ffe4e6", fg="#be123c", relief="flat", padx=8, font=("Sans", 9, "bold")).pack(side="right")
-
           DiveOSSettings().mainloop()
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-settings
 
-          # DiveOS App Hub & Easy Installer (Fixed Prism Launcher Qt6 launcher, VLC & GDebi wrappers)
+          # DiveOS App Hub & Easy Installer (Auto-links Prism Launcher to persistent storage before launch)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-store
           #!/usr/bin/env python3
           import json, os, shutil, subprocess, threading, urllib.request, tkinter as tk
@@ -2176,7 +2530,7 @@ jobs:
                   ).pack(anchor="w", pady=(8, 0))
 
                   apps = [
-                      ("Prism Launcher (Minecraft)", "Latest official AppImage + Java 17 & Qt6 ready to play", self.install_prism),
+                      ("Prism Launcher (Minecraft)", "Latest official AppImage + permanent world storage", self.install_prism),
                       ("VLC Media Player", "Play any video or audio format smoothly", lambda: self.install_apt("vlc", "VLC Media Player")),
                       ("GDebi Package Installer", "Install any .deb package with a graphical prompt", self.install_gdebi_shortcut),
                   ]
@@ -2272,6 +2626,7 @@ jobs:
 
               def install_prism(self):
                   def worker():
+                      subprocess.run(["diveos-mc-persist"], check=False)
                       self.set_status("Checking internet connection for Prism Launcher...")
                       if not self.ensure_network():
                           self.set_status("No internet connection. Check VirtualBox NAT adapter.")
@@ -2305,7 +2660,7 @@ jobs:
                       if os.path.exists(dest) and os.path.getsize(dest) > 5000000:
                           os.chmod(dest, 0o755)
                           with open(wrapper, "w") as wf:
-                              wf.write(f"#!/bin/bash\nexport QT_QPA_PLATFORM=xcb\nexport APPIMAGE_EXTRACT_AND_RUN=1\nexec \"{dest}\" --appimage-extract-and-run \"$@\"\n")
+                              wf.write(f"#!/bin/bash\ndiveos-mc-persist\nexport QT_QPA_PLATFORM=xcb\nexport APPIMAGE_EXTRACT_AND_RUN=1\nexec \"{dest}\" --appimage-extract-and-run \"$@\"\n")
                           os.chmod(wrapper, 0o755)
 
                           os.makedirs(os.path.expanduser("~/.local/share/applications"), exist_ok=True)
@@ -2313,7 +2668,7 @@ jobs:
                           with open(app_desktop, "w") as f:
                               f.write(f"[Desktop Entry]\nName=Prism Launcher\nExec={wrapper}\nIcon=applications-games\nType=Application\nCategories=Game;\n")
                           self.pin_to_desktop(desktop_src=app_desktop)
-                          self.set_status("Prism Launcher installed & added to Desktop! Launching...")
+                          self.set_status("Prism Launcher installed with permanent world storage! Launching...")
                           subprocess.Popen([wrapper])
                       else:
                           self.set_status("Prism Launcher download incomplete. Please retry.")
@@ -2428,7 +2783,7 @@ jobs:
           application/vnd.debian.binary-package=diveos-gdebi.desktop
           EOF
 
-          # Openbox Autostart
+          # Openbox Autostart (Automatically mounts & links persistent Minecraft storage on boot)
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/autostart
           sudo chown -R user:user /home/user 2>/dev/null || true
           mkdir -p /home/user/Desktop /home/user/Downloads /home/user/Applications
@@ -2442,6 +2797,7 @@ jobs:
           ) &
 
           [ -f /usr/share/diveos/wallpapers/diveblue.png ] || sudo diveos-gen-assets
+          diveos-mc-persist &
           pcmanfm --desktop --profile diveos &
           diveos-desktop-sync &
           diveos-glass-engine &
