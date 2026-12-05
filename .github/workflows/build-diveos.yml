@@ -159,9 +159,9 @@ jobs:
           EOF
           chmod 0440 diveos-stage/config/includes.chroot/etc/sudoers.d/diveos-user
 
-      - name: Stage DiveOS 5.2 clean #4aa8ff blue themes, desktop & compositor configs
+      - name: Stage DiveOS 5.2 macOS + Windows hybrid UI, themes & compositor configs
         run: |
-          # Clean #4aa8ff Wallpaper & Anti-Aliased Icon Generator
+          # Wallpaper & Anti-Aliased Squircle Icon Generator
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-gen-assets
           #!/usr/bin/env python3
           import os
@@ -171,10 +171,12 @@ jobs:
           os.makedirs("/usr/share/diveos/icons", exist_ok=True)
 
           presets = {
-              "diveblue.png": ((112, 192, 255), (74, 168, 255), (27, 118, 214)),
-              "glacier.png":  ((186, 226, 255), (74, 168, 255), (43, 140, 235)),
-              "ocean.png":    ((74, 168, 255),  (32, 122, 218), (15, 76, 156)),
-              "midnight.png": ((26, 75, 142),   (16, 46, 94),   (10, 25, 54)),
+              "diveblue.png": ((132, 204, 255), (74, 168, 255), (29, 118, 214)),
+              "sonoma.png":   ((96, 178, 255),  (58, 134, 245), (99, 102, 241)),
+              "bloom.png":    ((192, 232, 255), (74, 168, 255), (46, 146, 238)),
+              "ocean.png":    ((56, 152, 240),  (24, 104, 198), (12, 62, 136)),
+              "midnight.png": ((24, 62, 124),   (15, 36, 78),   (9, 19, 44)),
+              "aurora.png":   ((56, 189, 248),  (74, 168, 255), (20, 184, 166)),
           }
           W, H = 1920, 1080
           for name, (c1, c2, c3) in presets.items():
@@ -196,8 +198,9 @@ jobs:
 
               overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
               od = ImageDraw.Draw(overlay)
-              od.ellipse([1120, -240, 2120, 760], fill=(255, 255, 255, 24))
-              od.ellipse([-260, 420, 680, 1360], fill=(255, 255, 255, 18))
+              od.ellipse([1060, -260, 2140, 820], fill=(255, 255, 255, 28))
+              od.ellipse([-280, 380, 740, 1400], fill=(255, 255, 255, 20))
+              od.ellipse([540, 180, 1460, 1100], fill=(255, 255, 255, 12))
               img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
               img.save(f"/usr/share/diveos/wallpapers/{name}")
 
@@ -205,7 +208,7 @@ jobs:
               S = 256
               im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
               d = ImageDraw.Draw(im)
-              d.rounded_rectangle([16, 16, S - 16, S - 16], radius=58, fill=bg, outline=(255, 255, 255, 160), width=6)
+              d.rounded_rectangle([14, 14, S - 14, S - 14], radius=62, fill=bg, outline=(255, 255, 255, 190), width=6)
               if shape == "gear":
                   d.ellipse([80, 80, 176, 176], outline=fg, width=20)
                   for deg in range(0, 360, 45):
@@ -225,33 +228,61 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-gen-assets
 
-          # Clean #4aa8ff Openbox Theme & Configs
+          # Fixed Openbox Theme (parentrelative labels eliminate black titlebar strip!)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/share/themes/DiveOS-Modern/openbox-3/themerc
           window.active.title.bg: flat solid
           window.active.title.bg.color: #4aa8ff
+          window.active.label.bg: parentrelative
           window.active.label.text.color: #ffffff
-          window.active.button.unpressed.bg: flat solid
-          window.active.button.unpressed.bg.color: #4aa8ff
+          window.active.handle.bg: flat solid
+          window.active.handle.bg.color: #4aa8ff
+          window.active.grip.bg: flat solid
+          window.active.grip.bg.color: #4aa8ff
+
+          window.active.button.unpressed.bg: parentrelative
           window.active.button.unpressed.image.color: #ffffff
           window.active.button.hover.bg: flat solid
           window.active.button.hover.bg.color: #2b93f5
+          window.active.button.hover.image.color: #ffffff
           window.active.button.pressed.bg: flat solid
           window.active.button.pressed.bg.color: #197ce0
+          window.active.button.pressed.image.color: #ffffff
+          window.active.button.disabled.bg: parentrelative
+          window.active.button.disabled.image.color: #b8dcff
+          window.active.button.toggled.unpressed.bg: parentrelative
+          window.active.button.toggled.unpressed.image.color: #ffffff
+          window.active.button.toggled.hover.bg: flat solid
+          window.active.button.toggled.hover.bg.color: #2b93f5
+          window.active.button.toggled.hover.image.color: #ffffff
           window.active.border.color: #4aa8ff
 
           window.inactive.title.bg: flat solid
           window.inactive.title.bg.color: #e6f2ff
+          window.inactive.label.bg: parentrelative
           window.inactive.label.text.color: #486b8a
-          window.inactive.button.unpressed.bg: flat solid
-          window.inactive.button.unpressed.bg.color: #e6f2ff
+          window.inactive.handle.bg: flat solid
+          window.inactive.handle.bg.color: #e6f2ff
+          window.inactive.grip.bg: flat solid
+          window.inactive.grip.bg.color: #e6f2ff
+
+          window.inactive.button.unpressed.bg: parentrelative
           window.inactive.button.unpressed.image.color: #5b7f9e
           window.inactive.button.hover.bg: flat solid
-          window.inactive.button.hover.bg.color: #d2e7ff
+          window.inactive.button.hover.bg.color: #cfe5ff
+          window.inactive.button.hover.image.color: #0f2942
+          window.inactive.button.pressed.bg: flat solid
+          window.inactive.button.pressed.bg.color: #b5d7ff
+          window.inactive.button.pressed.image.color: #0f2942
+          window.inactive.button.disabled.bg: parentrelative
+          window.inactive.button.disabled.image.color: #9ab8d4
+          window.inactive.button.toggled.unpressed.bg: parentrelative
+          window.inactive.button.toggled.unpressed.image.color: #5b7f9e
           window.inactive.border.color: #bddcff
 
           border.width: 1
-          padding.width: 10
-          padding.height: 7
+          window.handle.width: 0
+          padding.width: 12
+          padding.height: 8
           window.label.text.justify: left
 
           menu.title.bg: flat solid
@@ -271,12 +302,28 @@ jobs:
           menu.border.width: 1
           EOF
 
+          # Complete Openbox rc.xml with ALL Close, Maximize, Iconify, Resize & Client mouse bindings!
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/rc.xml
           <?xml version="1.0" encoding="UTF-8"?>
-          <openbox_config xmlns="http://openbox.org/3.4/rc">
-            <resistance><strength>10</strength><screen_edge_strength>20</screen_edge_strength></resistance>
-            <focus><focusNew>yes</focusNew><followMouse>no</followMouse></focus>
-            <placement><policy>Smart</policy><center>yes</center></placement>
+          <openbox_config xmlns="http://openbox.org/3.4/rc" xmlns:xi="http://www.w3.org/2001/XInclude">
+            <resistance>
+              <strength>10</strength>
+              <screen_edge_strength>20</screen_edge_strength>
+            </resistance>
+            <focus>
+              <focusNew>yes</focusNew>
+              <followMouse>no</followMouse>
+              <focusLast>yes</focusLast>
+              <underMouse>no</underMouse>
+              <focusDelay>100</focusDelay>
+              <raiseOnFocus>no</raiseOnFocus>
+            </focus>
+            <placement>
+              <policy>Smart</policy>
+              <center>yes</center>
+              <monitor>Primary</monitor>
+              <primaryMonitor>1</primaryMonitor>
+            </placement>
             <theme>
               <name>DiveOS-Modern</name>
               <titleLayout>NLIMC</titleLayout>
@@ -287,22 +334,96 @@ jobs:
               <font place="MenuHeader"><name>Sans</name><size>10</size><weight>Bold</weight><slant>Normal</slant></font>
               <font place="MenuItem"><name>Sans</name><size>10</size><weight>Normal</weight><slant>Normal</slant></font>
             </theme>
-            <desktops><number>1</number><firstdesk>1</firstdesk><names><name>DiveOS</name></names></desktops>
+            <desktops>
+              <number>1</number>
+              <firstdesk>1</firstdesk>
+              <names><name>DiveOS</name></names>
+              <popupTime>600</popupTime>
+            </desktops>
+            <resize>
+              <drawContents>yes</drawContents>
+              <popupShow>Nonpixel</popupShow>
+              <popupPosition>Center</popupPosition>
+            </resize>
+            <margins>
+              <top>0</top>
+              <bottom>62</bottom>
+              <left>0</left>
+              <right>0</right>
+            </margins>
             <keyboard>
               <keybind key="A-F4"><action name="Close"/></keybind>
+              <keybind key="A-F10"><action name="ToggleMaximize"/></keybind>
+              <keybind key="A-F9"><action name="Iconify"/></keybind>
               <keybind key="A-Tab"><action name="NextWindow"/></keybind>
               <keybind key="C-A-t"><action name="Execute"><command>lxterminal</command></action></keybind>
             </keyboard>
             <mouse>
+              <dragThreshold>1</dragThreshold>
+              <doubleClickTime>400</doubleClickTime>
               <context name="Frame">
                 <mousebind button="A-Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+                <mousebind button="A-Left" action="Click"><action name="Unshade"/></mousebind>
                 <mousebind button="A-Left" action="Drag"><action name="Move"/></mousebind>
+                <mousebind button="A-Right" action="Press"><action name="Focus"/><action name="Raise"/><action name="Unshade"/></mousebind>
                 <mousebind button="A-Right" action="Drag"><action name="Resize"/></mousebind>
               </context>
               <context name="Titlebar">
                 <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
                 <mousebind button="Left" action="Drag"><action name="Move"/></mousebind>
                 <mousebind button="Left" action="DoubleClick"><action name="ToggleMaximize"/></mousebind>
+                <mousebind button="Right" action="Press"><action name="Focus"/><action name="Raise"/><action name="ShowMenu"><menu>client-menu</menu></action></mousebind>
+              </context>
+              <context name="Titlebar Top Right Bottom Left TLCorner TRCorner BRCorner BLCorner">
+                <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/><action name="Unshade"/></mousebind>
+                <mousebind button="Right" action="Press"><action name="Focus"/><action name="Raise"/><action name="ShowMenu"><menu>client-menu</menu></action></mousebind>
+              </context>
+              <context name="Top">
+                <mousebind button="Left" action="Drag"><action name="Resize"><edge>top</edge></action></mousebind>
+              </context>
+              <context name="Left">
+                <mousebind button="Left" action="Drag"><action name="Resize"><edge>left</edge></action></mousebind>
+              </context>
+              <context name="Right">
+                <mousebind button="Left" action="Drag"><action name="Resize"><edge>right</edge></action></mousebind>
+              </context>
+              <context name="Bottom">
+                <mousebind button="Left" action="Drag"><action name="Resize"><edge>bottom</edge></action></mousebind>
+              </context>
+              <context name="TRCorner BRCorner TLCorner BLCorner">
+                <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/><action name="Unshade"/></mousebind>
+                <mousebind button="Left" action="Drag"><action name="Resize"/></mousebind>
+              </context>
+              <context name="Client">
+                <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+                <mousebind button="Middle" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+                <mousebind button="Right" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+              </context>
+              <context name="Icon">
+                <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/><action name="Unshade"/><action name="ShowMenu"><menu>client-menu</menu></action></mousebind>
+                <mousebind button="Right" action="Press"><action name="Focus"/><action name="Raise"/><action name="ShowMenu"><menu>client-menu</menu></action></mousebind>
+              </context>
+              <context name="AllDesktops">
+                <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/><action name="Unshade"/></mousebind>
+                <mousebind button="Left" action="Click"><action name="ToggleOmnipresent"/></mousebind>
+              </context>
+              <context name="Shade">
+                <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+                <mousebind button="Left" action="Click"><action name="ToggleShade"/></mousebind>
+              </context>
+              <context name="Iconify">
+                <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+                <mousebind button="Left" action="Click"><action name="Iconify"/></mousebind>
+              </context>
+              <context name="Maximize">
+                <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/><action name="Unshade"/></mousebind>
+                <mousebind button="Left" action="Click"><action name="ToggleMaximize"/></mousebind>
+                <mousebind button="Middle" action="Click"><action name="ToggleMaximize"><direction>vertical</direction></action></mousebind>
+                <mousebind button="Right" action="Click"><action name="ToggleMaximize"><direction>horizontal</direction></action></mousebind>
+              </context>
+              <context name="Close">
+                <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/><action name="Unshade"/></mousebind>
+                <mousebind button="Left" action="Click"><action name="Close"/></mousebind>
               </context>
               <context name="Root">
                 <mousebind button="Right" action="Press"><action name="ShowMenu"><menu>root-menu</menu></action></mousebind>
@@ -332,15 +453,15 @@ jobs:
           </openbox_menu>
           EOF
 
-          # Picom Liquid Glass & Clean Frosted #4aa8ff Tint2 Dock
+          # Smooth Picom Liquid Glass & Dynamic Config Engine
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/xdg/picom/picom.conf
           backend = "glx";
           vsync = true;
           shadow = true;
-          shadow-radius = 16;
-          shadow-offset-x = -12;
-          shadow-offset-y = -8;
-          shadow-opacity = 0.18;
+          shadow-radius = 18;
+          shadow-offset-x = -14;
+          shadow-offset-y = -10;
+          shadow-opacity = 0.22;
           shadow-exclude = [
             "window_type = 'desktop'",
             "_GTK_FRAME_EXTENTS@:c"
@@ -360,29 +481,76 @@ jobs:
           ];
           inactive-opacity = 0.96;
           active-opacity = 0.99;
-          menu-opacity = 0.94;
+          menu-opacity = 0.95;
           fading = true;
-          fade-in-step = 0.06;
-          fade-out-step = 0.06;
+          fade-delta = 4;
+          fade-in-step = 0.08;
+          fade-out-step = 0.08;
           EOF
 
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-glass-engine
           #!/bin/bash
-          STATE_FILE="$HOME/.config/diveos/glass_enabled"
-          mkdir -p "$HOME/.config/diveos"
+          CFG_DIR="$HOME/.config/diveos"
+          mkdir -p "$CFG_DIR"
+          STATE_FILE="$CFG_DIR/glass_enabled"
+          RADIUS_FILE="$CFG_DIR/corner_radius"
+          BLUR_FILE="$CFG_DIR/blur_strength"
+          OPACITY_FILE="$CFG_DIR/inactive_opacity"
+
           [ -f "$STATE_FILE" ] || echo "1" > "$STATE_FILE"
+          [ -f "$RADIUS_FILE" ] || echo "14" > "$RADIUS_FILE"
+          [ -f "$BLUR_FILE" ] || echo "6" > "$BLUR_FILE"
+          [ -f "$OPACITY_FILE" ] || echo "0.96" > "$OPACITY_FILE"
 
           pkill -x picom || true
-          sleep 0.25
+          sleep 0.2
 
           if [ "$(cat "$STATE_FILE")" = "0" ]; then
             exit 0
           fi
 
+          RADIUS=$(cat "$RADIUS_FILE")
+          BLUR=$(cat "$BLUR_FILE")
+          OPAC=$(cat "$OPACITY_FILE")
+
+          cat << PEOF > "$CFG_DIR/picom-user.conf"
+          backend = "glx";
+          vsync = true;
+          shadow = true;
+          shadow-radius = 18;
+          shadow-offset-x = -14;
+          shadow-offset-y = -10;
+          shadow-opacity = 0.22;
+          shadow-exclude = [
+            "window_type = 'desktop'",
+            "_GTK_FRAME_EXTENTS@:c"
+          ];
+          corner-radius = $RADIUS;
+          rounded-corners-exclude = [
+            "window_type = 'desktop'"
+          ];
+          blur-method = "dual_kawase";
+          blur-strength = $BLUR;
+          blur-background = true;
+          blur-background-frame = true;
+          blur-background-fixed = true;
+          blur-background-exclude = [
+            "window_type = 'desktop'",
+            "_GTK_FRAME_EXTENTS@:c"
+          ];
+          inactive-opacity = $OPAC;
+          active-opacity = 0.99;
+          menu-opacity = 0.95;
+          fading = true;
+          fade-delta = 4;
+          fade-in-step = 0.08;
+          fade-out-step = 0.08;
+          PEOF
+
           if glxinfo 2>/dev/null | grep -q "direct rendering: Yes"; then
-            picom --config /etc/xdg/picom/picom.conf -b
+            picom --config "$CFG_DIR/picom-user.conf" -b
           else
-            picom --backend xrender --corner-radius 12 -b
+            picom --backend xrender --corner-radius "$RADIUS" --fading --fade-delta 4 --fade-in-step 0.08 --fade-out-step 0.08 -b
           fi
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-glass-engine
@@ -391,14 +559,14 @@ jobs:
           rounded = 18
           border_width = 2
           border_sides = TBLR
-          background_color = #f4f9ff 88
+          background_color = #f4f9ff 90
           border_color = #4aa8ff 95
 
           rounded = 10
           border_width = 1
           border_sides = TBLR
           background_color = #4aa8ff 24
-          border_color = #4aa8ff 75
+          border_color = #4aa8ff 80
 
           panel_items = LTSC
           panel_size = 76% 48
@@ -437,25 +605,44 @@ jobs:
           clock_padding = 8 2
           EOF
 
-      - name: Stage DiveOS 5.2 apps (Firefox Wrapper, Mobile Pad, Settings, App Hub & Autostart)
+      - name: Stage DiveOS 5.2 apps (Bulletproof Firefox, 14-Setting Control Center, App Hub & Autostart)
         run: |
-          # Bulletproof Firefox Launcher (Guarantees writable profile, never "Profile Missing")
+          # Bulletproof Firefox Launcher (Uses pure tmpfs profile so "Profile Missing" can never occur)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-firefox
           #!/bin/bash
-          sudo chown -R "$(id -u):$(id -g)" "$HOME" 2>/dev/null || true
-          mkdir -p "$HOME/.mozilla/firefox" 2>/dev/null || true
-          if touch "$HOME/.mozilla/firefox/.write_test" 2>/dev/null; then
-            rm -f "$HOME/.mozilla/firefox/.write_test"
-            rm -rf "$HOME/.mozilla/firefox"/*.default*/.parentlock "$HOME/.mozilla/firefox"/*.default*/lock 2>/dev/null || true
-            exec /usr/bin/firefox-esr "$@"
-          else
-            mkdir -p "/tmp/diveos-ff-$USER"
-            exec /usr/bin/firefox-esr --no-remote --profile "/tmp/diveos-ff-$USER" "$@"
+          PROF_DIR="/tmp/diveos-ff-profile-$(id -u)"
+          mkdir -p "$PROF_DIR/default"
+          chmod 700 "$PROF_DIR" "$PROF_DIR/default"
+          rm -f "$PROF_DIR/default/.parentlock" "$PROF_DIR/default/lock" 2>/dev/null || true
+
+          if [ ! -f "$PROF_DIR/profiles.ini" ]; then
+            cat << PEOF > "$PROF_DIR/profiles.ini"
+          [General]
+          StartWithLastProfile=1
+
+          [Profile0]
+          Name=default
+          IsRelative=1
+          Path=default
+          Default=1
+          PEOF
           fi
+
+          if [ ! -f "$PROF_DIR/default/prefs.js" ]; then
+            cat << JEOF > "$PROF_DIR/default/prefs.js"
+          user_pref("browser.shell.checkDefaultBrowser", false);
+          user_pref("browser.startup.homepage_override.mstone", "ignore");
+          user_pref("datareporting.policy.dataSubmissionEnabled", false);
+          JEOF
+          fi
+
+          exec /usr/bin/firefox-esr --no-remote --profile "$PROF_DIR/default" "$@"
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-firefox
+          ln -sf /usr/local/bin/diveos-firefox diveos-stage/config/includes.chroot/usr/local/bin/firefox-esr
+          ln -sf /usr/local/bin/diveos-firefox diveos-stage/config/includes.chroot/usr/local/bin/firefox
 
-          # Clean #4aa8ff Mobile Touch Controls Overlay
+          # Mobile Touch Controls Overlay
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-pad
           #!/usr/bin/env python3
           import json, os, subprocess, tkinter as tk
@@ -493,7 +680,7 @@ jobs:
                   self.all_btns = all_btns
                   self.overrideredirect(True)
                   self.attributes("-topmost", True)
-                  self.attributes("-alpha", 0.82)
+                  self.attributes("-alpha", 0.84)
                   self.configure(bg="#ffffff")
                   self.geometry(f"{data['w']}x{data['h']}+{data['x']}+{data['y']}")
 
@@ -556,241 +743,450 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-toggle
 
-          # Clean #4aa8ff 5-Tab DiveOS Settings App
+          # 14-Setting macOS + Windows Hybrid DiveOS Control Center
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-settings
           #!/usr/bin/env python3
-          import json, os, subprocess, tkinter as tk
+          import json, os, re, subprocess, tkinter as tk
           from tkinter import filedialog
 
-          MOBILE_CFG = os.path.expanduser("~/.config/diveos/mobile_buttons.json")
-          GLASS_CFG  = os.path.expanduser("~/.config/diveos/glass_enabled")
+          CFG_DIR    = os.path.expanduser("~/.config/diveos")
+          MOBILE_CFG = os.path.join(CFG_DIR, "mobile_buttons.json")
+          STATE_CFG  = os.path.join(CFG_DIR, "ui_state.json")
 
-          BG_MAIN    = "#f4f9ff"
-          BG_SIDEBAR = "#e8f3ff"
-          BG_CARD    = "#ffffff"
-          BORDER_CLR = "#cbe3ff"
-          BLUE_PRI   = "#4aa8ff"
-          BLUE_HOV   = "#2b93f5"
-          TEXT_PRI   = "#0f2942"
-          TEXT_SEC   = "#4b6b88"
+          DEFAULT_STATE = {
+              "mode": "light",
+              "accent": "#4aa8ff",
+              "win_layout": "windows",
+              "radius": 14,
+              "blur": 6,
+              "opacity": 96,
+              "dock_style": "floating",
+              "dock_height": 48,
+              "glass": True,
+              "clock_24h": True,
+              "clock_sec": False,
+          }
+
+          def load_state():
+              os.makedirs(CFG_DIR, exist_ok=True)
+              if os.path.exists(STATE_CFG):
+                  try:
+                      s = json.load(open(STATE_CFG))
+                      for k, v in DEFAULT_STATE.items():
+                          s.setdefault(k, v)
+                      return s
+                  except Exception:
+                      pass
+              return dict(DEFAULT_STATE)
+
+          def save_state(s):
+              os.makedirs(CFG_DIR, exist_ok=True)
+              json.dump(s, open(STATE_CFG, "w"), indent=2)
 
           class DiveOSSettings(tk.Tk):
               def __init__(self):
                   super().__init__()
+                  self.state = load_state()
                   self.title("DiveOS Settings")
-                  self.geometry("860x570")
-                  self.configure(bg=BG_MAIN)
+                  self.geometry("920x610")
+                  self.active_tab = "Appearance & Theme"
+                  self.build_shell()
 
-                  sidebar = tk.Frame(self, bg=BG_SIDEBAR, width=215, highlightbackground=BORDER_CLR, highlightthickness=1)
+              def palette(self):
+                  acc = self.state["accent"]
+                  if self.state["mode"] == "dark":
+                      return {
+                          "bg": "#0b1322", "side": "#111c33", "card": "#162440",
+                          "border": "#263c66", "acc": acc, "text": "#f1f6ff", "sub": "#93add4"
+                      }
+                  return {
+                      "bg": "#f4f9ff", "side": "#e8f3ff", "card": "#ffffff",
+                      "border": "#cbe3ff", "acc": acc, "text": "#0f2942", "sub": "#4b6b88"
+                  }
+
+              def build_shell(self):
+                  for w in self.winfo_children():
+                      w.destroy()
+                  p = self.palette()
+                  self.configure(bg=p["bg"])
+
+                  sidebar = tk.Frame(self, bg=p["side"], width=225, highlightbackground=p["border"], highlightthickness=1)
                   sidebar.pack(side="left", fill="y")
                   sidebar.pack_propagate(False)
 
-                  header = tk.Frame(sidebar, bg=BLUE_PRI, padx=16, pady=14)
+                  header = tk.Frame(sidebar, bg=p["acc"], padx=16, pady=14)
                   header.pack(fill="x", padx=12, pady=(14, 14))
-                  tk.Label(header, text="DiveOS 5.2", fg="#ffffff", bg=BLUE_PRI, font=("Sans", 15, "bold")).pack(anchor="w")
-                  tk.Label(header, text="Control Center", fg="#eaf5ff", bg=BLUE_PRI, font=("Sans", 9)).pack(anchor="w")
+                  tk.Label(header, text="DiveOS 5.2", fg="#ffffff", bg=p["acc"], font=("Sans", 15, "bold")).pack(anchor="w")
+                  tk.Label(header, text="macOS + Win11 Control Center", fg="#f0f8ff", bg=p["acc"], font=("Sans", 8)).pack(anchor="w")
 
-                  self.content = tk.Frame(self, bg=BG_MAIN)
-                  self.content.pack(side="right", fill="both", expand=True, padx=24, pady=20)
+                  self.content = tk.Frame(self, bg=p["bg"])
+                  self.content.pack(side="right", fill="both", expand=True, padx=24, pady=18)
 
                   self.nav_buttons = {}
                   tabs = [
-                      ("Personalization", self.show_personalization),
+                      ("Appearance & Theme", self.show_appearance),
+                      ("Window & Dock", self.show_window_dock),
+                      ("Wallpapers & Glass", self.show_wallpapers_glass),
                       ("Mouse & Display", self.show_display),
-                      ("Time & Region", self.show_time),
-                      ("Network & Ethernet", self.show_network),
+                      ("Sound, Time & Net", self.show_system),
                       ("Mobile Buttons", self.show_mobile),
                   ]
                   for label, cmd in tabs:
                       btn = tk.Button(
                           sidebar, text=label, command=cmd, anchor="w",
-                          bg=BG_SIDEBAR, fg=TEXT_PRI, activebackground=BLUE_HOV, activeforeground="#ffffff",
+                          bg=p["side"], fg=p["text"], activebackground=p["acc"], activeforeground="#ffffff",
                           relief="flat", padx=14, pady=10, font=("Sans", 10, "bold"), cursor="hand2"
                       )
                       btn.pack(fill="x", padx=12, pady=3)
                       self.nav_buttons[label] = btn
 
-                  self.show_personalization()
-
-              def set_active_tab(self, active_label):
-                  for lbl, btn in self.nav_buttons.items():
-                      if lbl == active_label:
-                          btn.configure(bg=BLUE_PRI, fg="#ffffff")
-                      else:
-                          btn.configure(bg=BG_SIDEBAR, fg=TEXT_PRI)
+                  mapping = dict(tabs)
+                  mapping.get(self.active_tab, self.show_appearance)()
 
               def clear(self, tab_name):
-                  self.set_active_tab(tab_name)
+                  self.active_tab = tab_name
+                  p = self.palette()
+                  for lbl, btn in self.nav_buttons.items():
+                      btn.configure(bg=p["acc"] if lbl == tab_name else p["side"], fg="#ffffff" if lbl == tab_name else p["text"])
                   for w in self.content.winfo_children():
                       w.destroy()
 
-              def card(self, parent):
-                  f = tk.Frame(parent, bg=BG_CARD, highlightbackground=BORDER_CLR, highlightthickness=1, padx=16, pady=14)
+              def card(self):
+                  p = self.palette()
+                  f = tk.Frame(self.content, bg=p["card"], highlightbackground=p["border"], highlightthickness=1, padx=16, pady=12)
                   f.pack(fill="x", pady=6)
-                  return f
+                  return f, p
 
-              def show_personalization(self):
-                  self.clear("Personalization")
-                  tk.Label(self.content, text="Personalization & Liquid Glass", fg=TEXT_PRI, bg=BG_MAIN, font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 10))
+              def apply_live_theme(self):
+                  save_state(self.state)
+                  acc = self.state["accent"]
+                  dark = self.state["mode"] == "dark"
+                  inact_bg = "#1e293b" if dark else "#e6f2ff"
+                  inact_fg = "#94a3b8" if dark else "#486b8a"
+                  menu_bg  = "#0f172a" if dark else "#ffffff"
+                  menu_fg  = "#f8fafc" if dark else "#0f2942"
+                  dock_bg  = "#0f172a 90" if dark else "#f4f9ff 90"
+                  dock_fg  = "#f8fafc 100" if dark else "#0f2942 100"
 
-                  c1 = self.card(self.content)
-                  tk.Label(c1, text="Blue Desktop Wallpapers", fg=TEXT_PRI, bg=BG_CARD, font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 8))
-                  wp_row = tk.Frame(c1, bg=BG_CARD)
-                  wp_row.pack(anchor="w", pady=2)
-                  for name in ["diveblue.png", "glacier.png", "ocean.png", "midnight.png"]:
+                  themerc = f"""window.active.title.bg: flat solid
+          window.active.title.bg.color: {acc}
+          window.active.label.bg: parentrelative
+          window.active.label.text.color: #ffffff
+          window.active.handle.bg: flat solid
+          window.active.handle.bg.color: {acc}
+          window.active.grip.bg: flat solid
+          window.active.grip.bg.color: {acc}
+          window.active.button.unpressed.bg: parentrelative
+          window.active.button.unpressed.image.color: #ffffff
+          window.active.button.hover.bg: flat solid
+          window.active.button.hover.bg.color: #2563eb
+          window.active.button.hover.image.color: #ffffff
+          window.active.button.pressed.bg: flat solid
+          window.active.button.pressed.bg.color: #1d4ed8
+          window.active.button.pressed.image.color: #ffffff
+          window.active.button.disabled.bg: parentrelative
+          window.active.button.disabled.image.color: #cbd5e1
+          window.active.button.toggled.unpressed.bg: parentrelative
+          window.active.button.toggled.unpressed.image.color: #ffffff
+          window.active.border.color: {acc}
+          window.inactive.title.bg: flat solid
+          window.inactive.title.bg.color: {inact_bg}
+          window.inactive.label.bg: parentrelative
+          window.inactive.label.text.color: {inact_fg}
+          window.inactive.handle.bg: flat solid
+          window.inactive.handle.bg.color: {inact_bg}
+          window.inactive.grip.bg: flat solid
+          window.inactive.grip.bg.color: {inact_bg}
+          window.inactive.button.unpressed.bg: parentrelative
+          window.inactive.button.unpressed.image.color: {inact_fg}
+          window.inactive.button.hover.bg: flat solid
+          window.inactive.button.hover.bg.color: {acc}
+          window.inactive.button.hover.image.color: #ffffff
+          window.inactive.border.color: {inact_bg}
+          border.width: 1
+          window.handle.width: 0
+          padding.width: 12
+          padding.height: 8
+          window.label.text.justify: left
+          menu.title.bg: flat solid
+          menu.title.bg.color: {acc}
+          menu.title.text.color: #ffffff
+          menu.items.bg: flat solid
+          menu.items.bg.color: {menu_bg}
+          menu.items.text.color: {menu_fg}
+          menu.items.active.bg: flat solid
+          menu.items.active.bg.color: {acc}
+          menu.items.active.text.color: #ffffff
+          menu.border.color: {acc}
+          menu.border.width: 1
+          """
+                  subprocess.run(["sudo", "tee", "/usr/share/themes/DiveOS-Modern/openbox-3/themerc"], input=themerc.encode(), stdout=subprocess.DEVNULL)
+
+                  rc_path = os.path.expanduser("~/.config/openbox/rc.xml")
+                  if os.path.exists(rc_path):
+                      layout = "CLM" if self.state["win_layout"] == "macos" else "NLIMC"
+                      txt = open(rc_path).read()
+                      txt = re.sub(r"<titleLayout>.*?</titleLayout>", f"<titleLayout>{layout}</titleLayout>", txt)
+                      open(rc_path, "w").write(txt)
+                  subprocess.Popen(["openbox", "--reconfigure"])
+
+                  is_float = self.state["dock_style"] == "floating"
+                  h = self.state["dock_height"]
+                  rad = 18 if is_float else 0
+                  sz = f"76% {h}" if is_float else f"100% {h}"
+                  mg = "0 10" if is_float else "0 0"
+                  t1 = ("%H:%M:%S" if self.state["clock_sec"] else "%H:%M") if self.state["clock_24h"] else ("%I:%M:%S %p" if self.state["clock_sec"] else "%I:%M %p")
+                  tint = f"""rounded = {rad}
+          border_width = 2
+          border_sides = TBLR
+          background_color = {dock_bg}
+          border_color = {acc} 95
+          rounded = 10
+          border_width = 1
+          border_sides = TBLR
+          background_color = {acc} 26
+          border_color = {acc} 80
+          panel_items = LTSC
+          panel_size = {sz}
+          panel_margin = {mg}
+          panel_padding = 14 5 10
+          panel_background_id = 1
+          panel_position = bottom center horizontal
+          panel_layer = top
+          panel_dock = 0
+          strut_policy = follow_size
+          launcher_padding = 6 2 10
+          launcher_icon_size = 28
+          launcher_item_app = /usr/share/applications/pcmanfm.desktop
+          launcher_item_app = /usr/share/applications/diveos-store.desktop
+          launcher_item_app = /usr/share/applications/diveos-settings.desktop
+          launcher_item_app = /usr/share/applications/diveos-firefox.desktop
+          launcher_item_app = /usr/share/applications/lxterminal.desktop
+          taskbar_mode = single_desktop
+          taskbar_padding = 6 2 6
+          taskbar_active_background_id = 2
+          task_text = 1
+          task_icon = 1
+          task_font = Sans Bold 9
+          task_font_color = {dock_fg}
+          systray_padding = 6 2 6
+          systray_icon_size = 18
+          time1_format = {t1}
+          time2_format = %d %b
+          time1_font = Sans Bold 10
+          time2_font = Sans 8
+          clock_font_color = {dock_fg}
+          clock_padding = 8 2
+          """
+                  subprocess.run(["sudo", "tee", "/etc/xdg/tint2/tint2rc"], input=tint.encode(), stdout=subprocess.DEVNULL)
+                  subprocess.Popen(["bash", "-c", "pkill -x tint2; sleep 0.2; tint2 &"])
+                  self.build_shell()
+
+              # TAB 1: Appearance & Theme (Settings 1, 2, 3)
+              def show_appearance(self):
+                  self.clear("Appearance & Theme")
+                  p = self.palette()
+                  tk.Label(self.content, text="Appearance & Hybrid Theme", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 8))
+
+                  c1, p = self.card()
+                  tk.Label(c1, text="1. Glass Theme Mode", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  r1 = tk.Frame(c1, bg=p["card"]); r1.pack(anchor="w")
+                  for m, lbl in [("light", "Light Frosted Glass"), ("dark", "Dark Midnight Glass")]:
+                      tk.Button(r1, text=lbl, command=lambda x=m: (self.state.update({"mode": x}), self.apply_live_theme()),
+                                bg=p["acc"] if self.state["mode"] == m else p["side"],
+                                fg="#ffffff" if self.state["mode"] == m else p["text"],
+                                relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
+
+                  c2, p = self.card()
+                  tk.Label(c2, text="2. System Accent Color", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  r2 = tk.Frame(c2, bg=p["card"]); r2.pack(anchor="w")
+                  accents = [
+                      ("Dive Blue", "#4aa8ff"), ("Royal Indigo", "#6366f1"),
+                      ("Emerald", "#10b981"), ("Coral Red", "#f43f5e"),
+                      ("Violet", "#8b5cf6"), ("Graphite", "#475569")
+                  ]
+                  for name, hex_c in accents:
+                      tk.Button(r2, text=name, command=lambda c=hex_c: (self.state.update({"accent": c}), self.apply_live_theme()),
+                                bg=hex_c, fg="#ffffff", relief="flat", padx=11, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 6))
+
+                  c3, p = self.card()
+                  tk.Label(c3, text="3. Window Button Style (macOS vs Windows 11)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  r3 = tk.Frame(c3, bg=p["card"]); r3.pack(anchor="w")
+                  for lay, lbl in [("windows", "Windows 11 Style (Right: - [] X)"), ("macos", "macOS Style (Left: X - +)")]:
+                      tk.Button(r3, text=lbl, command=lambda l=lay: (self.state.update({"win_layout": l}), self.apply_live_theme()),
+                                bg=p["acc"] if self.state["win_layout"] == lay else p["side"],
+                                fg="#ffffff" if self.state["win_layout"] == lay else p["text"],
+                                relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
+
+              # TAB 2: Window & Dock (Settings 4, 5, 6)
+              def show_window_dock(self):
+                  self.clear("Window & Dock")
+                  p = self.palette()
+                  tk.Label(self.content, text="Window Shape & Dock Layout", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 8))
+
+                  c1, p = self.card()
+                  tk.Label(c1, text="4. Dock Layout Style", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  r1 = tk.Frame(c1, bg=p["card"]); r1.pack(anchor="w")
+                  for ds, lbl in [("floating", "macOS Floating Pill Dock"), ("taskbar", "Windows 11 Full-Width Taskbar")]:
+                      tk.Button(r1, text=lbl, command=lambda d=ds: (self.state.update({"dock_style": d}), self.apply_live_theme()),
+                                bg=p["acc"] if self.state["dock_style"] == ds else p["side"],
+                                fg="#ffffff" if self.state["dock_style"] == ds else p["text"],
+                                relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
+
+                  c2, p = self.card()
+                  tk.Label(c2, text="5. Dock Height (px)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w")
+                  dh = tk.Scale(c2, from_=38, to=68, orient="horizontal", bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0)
+                  dh.set(self.state["dock_height"]); dh.pack(fill="x", pady=4)
+                  tk.Button(c2, text="Apply Dock Height", command=lambda: (self.state.update({"dock_height": dh.get()}), self.apply_live_theme()),
+                            bg=p["acc"], fg="#ffffff", relief="flat", padx=14, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(anchor="w")
+
+                  c3, p = self.card()
+                  tk.Label(c3, text="6. Window Corner Radius (0 = Sharp, 14 = Windows/macOS, 20 = Pill)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w")
+                  cr = tk.Scale(c3, from_=0, to=20, orient="horizontal", bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0)
+                  cr.set(self.state["radius"]); cr.pack(fill="x", pady=4)
+                  tk.Button(c3, text="Apply Corner Radius", command=lambda: self.apply_compositor(radius=cr.get()),
+                            bg=p["acc"], fg="#ffffff", relief="flat", padx=14, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(anchor="w")
+
+              def apply_compositor(self, radius=None, blur=None, opacity=None, glass=None):
+                  if radius is not None: self.state["radius"] = radius
+                  if blur is not None: self.state["blur"] = blur
+                  if opacity is not None: self.state["opacity"] = opacity
+                  if glass is not None: self.state["glass"] = glass
+                  save_state(self.state)
+                  open(os.path.join(CFG_DIR, "glass_enabled"), "w").write("1" if self.state["glass"] else "0")
+                  open(os.path.join(CFG_DIR, "corner_radius"), "w").write(str(self.state["radius"]))
+                  open(os.path.join(CFG_DIR, "blur_strength"), "w").write(str(self.state["blur"]))
+                  open(os.path.join(CFG_DIR, "inactive_opacity"), "w").write(f"{self.state['opacity']/100.0:.2f}")
+                  subprocess.Popen(["diveos-glass-engine"])
+
+              # TAB 3: Wallpapers & Glass (Settings 7, 8, 9)
+              def show_wallpapers_glass(self):
+                  self.clear("Wallpapers & Glass")
+                  p = self.palette()
+                  tk.Label(self.content, text="Wallpapers & Liquid Glass Effects", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 8))
+
+                  c1, p = self.card()
+                  tk.Label(c1, text="7. Desktop Wallpapers", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  wp_row = tk.Frame(c1, bg=p["card"]); wp_row.pack(anchor="w")
+                  for name in ["diveblue.png", "sonoma.png", "bloom.png", "ocean.png", "midnight.png", "aurora.png"]:
                       path = f"/usr/share/diveos/wallpapers/{name}"
-                      tk.Button(
-                          wp_row, text=name.replace(".png", "").title(),
-                          command=lambda p=path: subprocess.Popen(["feh", "--bg-scale", p]),
-                          bg=BG_SIDEBAR, fg=TEXT_PRI, activebackground=BLUE_PRI, activeforeground="#ffffff",
-                          relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2"
-                      ).pack(side="left", padx=(0, 8))
+                      tk.Button(wp_row, text=name.replace(".png", "").title(),
+                                command=lambda wp=path: subprocess.Popen(["feh", "--bg-scale", wp]),
+                                bg=p["side"], fg=p["text"], activebackground=p["acc"], activeforeground="#ffffff",
+                                relief="flat", padx=10, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 6))
+                  tk.Button(c1, text="Browse Custom Wallpaper Image...", command=self.pick_wallpaper,
+                            bg=p["acc"], fg="#ffffff", relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(anchor="w", pady=(10, 0))
 
-                  tk.Button(
-                      c1, text="Browse Custom Wallpaper Image...",
-                      command=self.pick_wallpaper, bg=BLUE_PRI, fg="#ffffff", activebackground=BLUE_HOV,
-                      relief="flat", padx=14, pady=8, font=("Sans", 9, "bold"), cursor="hand2"
-                  ).pack(anchor="w", pady=(12, 2))
+                  c2, p = self.card()
+                  tk.Label(c2, text="8. Liquid Glass Blur Strength (0 – 12)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w")
+                  bl = tk.Scale(c2, from_=0, to=12, orient="horizontal", bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0)
+                  bl.set(self.state["blur"]); bl.pack(fill="x", pady=4)
+                  tk.Button(c2, text="Apply Blur Strength", command=lambda: self.apply_compositor(blur=bl.get()),
+                            bg=p["acc"], fg="#ffffff", relief="flat", padx=14, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(anchor="w")
 
-                  c2 = self.card(self.content)
-                  os.makedirs(os.path.dirname(GLASS_CFG), exist_ok=True)
-                  cur = open(GLASS_CFG).read().strip() if os.path.exists(GLASS_CFG) else "1"
-                  self.glass_var = tk.BooleanVar(value=(cur == "1"))
-
-                  def toggle_glass():
-                      with open(GLASS_CFG, "w") as f:
-                          f.write("1" if self.glass_var.get() else "0")
-                      subprocess.Popen(["diveos-glass-engine"])
-
-                  tk.Checkbutton(
-                      c2, text="Enable Liquid Glass Blur & Rounded Corners (Picom)",
-                      variable=self.glass_var, command=toggle_glass,
-                      bg=BG_CARD, fg=TEXT_PRI, selectcolor=BG_SIDEBAR,
-                      activebackground=BG_CARD, font=("Sans", 10, "bold"), cursor="hand2"
-                  ).pack(anchor="w")
+                  c3, p = self.card()
+                  tk.Label(c3, text="9. Background Window Opacity (%)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w")
+                  op = tk.Scale(c3, from_=75, to=100, orient="horizontal", bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0)
+                  op.set(self.state["opacity"]); op.pack(fill="x", pady=4)
+                  r3 = tk.Frame(c3, bg=p["card"]); r3.pack(anchor="w")
+                  tk.Button(r3, text="Apply Opacity", command=lambda: self.apply_compositor(opacity=op.get()),
+                            bg=p["acc"], fg="#ffffff", relief="flat", padx=14, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
+                  self.glass_var = tk.BooleanVar(value=self.state["glass"])
+                  tk.Checkbutton(r3, text="Enable Compositor Animations & Blur", variable=self.glass_var,
+                                 command=lambda: self.apply_compositor(glass=self.glass_var.get()),
+                                 bg=p["card"], fg=p["text"], selectcolor=p["side"], font=("Sans", 9, "bold")).pack(side="left")
 
               def pick_wallpaper(self):
-                  p = filedialog.askopenfilename(filetypes=[("Images", "*.png *.jpg *.jpeg *.webp")])
-                  if p:
-                      subprocess.Popen(["feh", "--bg-scale", p])
+                  fp = filedialog.askopenfilename(filetypes=[("Images", "*.png *.jpg *.jpeg *.webp")])
+                  if fp:
+                      subprocess.Popen(["feh", "--bg-scale", fp])
 
+              # TAB 4: Mouse & Display (Settings 10, 11)
               def show_display(self):
                   self.clear("Mouse & Display")
-                  tk.Label(self.content, text="Mouse & Display", fg=TEXT_PRI, bg=BG_MAIN, font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 10))
+                  p = self.palette()
+                  tk.Label(self.content, text="Mouse, Trackpad & Display", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 8))
 
-                  c1 = self.card(self.content)
-                  tk.Label(c1, text="Pointer Speed Multiplier", fg=TEXT_PRI, bg=BG_CARD, font=("Sans", 11, "bold")).pack(anchor="w")
-                  s = tk.Scale(c1, from_=1, to=8, orient="horizontal", bg=BG_CARD, fg=TEXT_PRI, troughcolor=BG_SIDEBAR, activebackground=BLUE_PRI, highlightthickness=0)
-                  s.set(3)
-                  s.pack(fill="x", pady=6)
-                  tk.Button(
-                      c1, text="Apply Pointer Speed",
-                      command=lambda: subprocess.Popen(["xset", "m", str(s.get()), "1"]),
-                      bg=BLUE_PRI, fg="#ffffff", activebackground=BLUE_HOV, relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2"
-                  ).pack(anchor="w")
+                  c1, p = self.card()
+                  tk.Label(c1, text="10. Pointer Speed & Button Handedness", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w")
+                  s = tk.Scale(c1, from_=1, to=8, orient="horizontal", bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0)
+                  s.set(3); s.pack(fill="x", pady=4)
+                  r1 = tk.Frame(c1, bg=p["card"]); r1.pack(anchor="w")
+                  tk.Button(r1, text="Apply Pointer Speed", command=lambda: subprocess.Popen(["xset", "m", str(s.get()), "1"]),
+                            bg=p["acc"], fg="#ffffff", relief="flat", padx=14, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
+                  tk.Button(r1, text="Right-Handed Mouse", command=lambda: subprocess.Popen(["xmodmap", "-e", "pointer = 1 2 3"]),
+                            bg=p["side"], fg=p["text"], relief="flat", padx=12, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
+                  tk.Button(r1, text="Left-Handed Mouse", command=lambda: subprocess.Popen(["xmodmap", "-e", "pointer = 3 2 1"]),
+                            bg=p["side"], fg=p["text"], relief="flat", padx=12, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left")
 
-                  c2 = self.card(self.content)
-                  tk.Label(c2, text="Screen Resolution", fg=TEXT_PRI, bg=BG_CARD, font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 8))
-                  res_row = tk.Frame(c2, bg=BG_CARD)
-                  res_row.pack(anchor="w")
-                  for res in ["1280x720", "1366x768", "1600x900", "1920x1080"]:
-                      tk.Button(
-                          res_row, text=res,
-                          command=lambda r=res: subprocess.Popen(["xrandr", "-s", r]),
-                          bg=BG_SIDEBAR, fg=TEXT_PRI, activebackground=BLUE_PRI, activeforeground="#ffffff",
-                          relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2"
-                      ).pack(side="left", padx=(0, 8))
+                  c2, p = self.card()
+                  tk.Label(c2, text="11. Screen Resolution", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 8))
+                  res_row = tk.Frame(c2, bg=p["card"]); res_row.pack(anchor="w")
+                  for res in ["1280x720", "1366x768", "1600x900", "1920x1080", "2560x1440"]:
+                      tk.Button(res_row, text=res, command=lambda r=res: subprocess.Popen(["xrandr", "-s", r]),
+                                bg=p["side"], fg=p["text"], activebackground=p["acc"], activeforeground="#ffffff",
+                                relief="flat", padx=12, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 6))
 
-              def show_time(self):
-                  self.clear("Time & Region")
-                  tk.Label(self.content, text="Time, Region & Dock Clock", fg=TEXT_PRI, bg=BG_MAIN, font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 10))
+              # TAB 5: Sound, Time & Net (Settings 12, 13)
+              def show_system(self):
+                  self.clear("Sound, Time & Net")
+                  p = self.palette()
+                  tk.Label(self.content, text="Audio, Clock & Ethernet", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 8))
 
-                  c1 = self.card(self.content)
-                  tk.Label(c1, text="System Timezone", fg=TEXT_PRI, bg=BG_CARD, font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  c1, p = self.card()
+                  tk.Label(c1, text="12. System Volume & Audio", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w")
+                  vol = tk.Scale(c1, from_=0, to=100, orient="horizontal", bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0)
+                  vol.set(80); vol.pack(fill="x", pady=4)
+                  vr = tk.Frame(c1, bg=p["card"]); vr.pack(anchor="w")
+                  tk.Button(vr, text="Set Volume", command=lambda: subprocess.Popen(["amixer", "-D", "pulse", "sset", "Master", f"{vol.get()}%"]),
+                            bg=p["acc"], fg="#ffffff", relief="flat", padx=14, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
+                  tk.Button(vr, text="Toggle Mute", command=lambda: subprocess.Popen(["amixer", "-D", "pulse", "sset", "Master", "toggle"]),
+                            bg=p["side"], fg=p["text"], relief="flat", padx=12, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
+                  tk.Button(vr, text="Open Audio Mixer", command=lambda: subprocess.Popen(["pavucontrol"]),
+                            bg=p["side"], fg=p["text"], relief="flat", padx=12, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left")
+
+                  c2, p = self.card()
+                  tk.Label(c2, text="13. Timezone & Dock Clock", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  tr = tk.Frame(c2, bg=p["card"]); tr.pack(anchor="w")
                   for tz in ["Europe/Bucharest", "Europe/London", "America/New_York", "UTC"]:
-                      tk.Button(
-                          c1, text=f"Set Timezone: {tz}",
-                          command=lambda z=tz: subprocess.Popen(["sudo", "timedatectl", "set-timezone", z]),
-                          bg=BG_SIDEBAR, fg=TEXT_PRI, activebackground=BLUE_PRI, activeforeground="#ffffff",
-                          relief="flat", padx=14, pady=6, font=("Sans", 9, "bold"), cursor="hand2"
-                      ).pack(anchor="w", pady=3)
+                      tk.Button(tr, text=tz.split("/")[-1], command=lambda z=tz: subprocess.Popen(["sudo", "timedatectl", "set-timezone", z]),
+                                bg=p["side"], fg=p["text"], relief="flat", padx=10, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 6))
+                  tk.Button(tr, text="24h / 12h", command=lambda: (self.state.update({"clock_24h": not self.state["clock_24h"]}), self.apply_live_theme()),
+                            bg=p["acc"], fg="#ffffff", relief="flat", padx=10, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(6, 6))
+                  tk.Button(tr, text="Toggle Seconds", command=lambda: (self.state.update({"clock_sec": not self.state["clock_sec"]}), self.apply_live_theme()),
+                            bg=p["side"], fg=p["text"], relief="flat", padx=10, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left")
 
-                  c2 = self.card(self.content)
-                  tk.Label(c2, text="Dock Clock Format", fg=TEXT_PRI, bg=BG_CARD, font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 8))
-                  fmt_row = tk.Frame(c2, bg=BG_CARD)
-                  fmt_row.pack(anchor="w")
-                  tk.Button(
-                      fmt_row, text="24-Hour Clock",
-                      command=lambda: self.set_clock_fmt("%H:%M"),
-                      bg=BLUE_PRI, fg="#ffffff", activebackground=BLUE_HOV, relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2"
-                  ).pack(side="left", padx=(0, 8))
-                  tk.Button(
-                      fmt_row, text="12-Hour AM/PM Clock",
-                      command=lambda: self.set_clock_fmt("%I:%M %p"),
-                      bg=BG_SIDEBAR, fg=TEXT_PRI, activebackground=BLUE_PRI, activeforeground="#ffffff",
-                      relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2"
-                  ).pack(side="left")
-
-              def set_clock_fmt(self, fmt):
-                  subprocess.call(["sudo", "sed", "-i", f"s|^time1_format = .*|time1_format = {fmt}|", "/etc/xdg/tint2/tint2rc"])
-                  subprocess.Popen(["bash", "-c", "pkill -x tint2; sleep 0.2; tint2 &"])
-
-              def show_network(self):
-                  self.clear("Network & Ethernet")
-                  tk.Label(self.content, text="Network & Ethernet Diagnostics", fg=TEXT_PRI, bg=BG_MAIN, font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 10))
-
-                  c1 = self.card(self.content)
+                  c3, p = self.card()
                   out = subprocess.getoutput("ip -br a")
-                  tk.Label(c1, text=out, fg="#0b66c3", bg=BG_SIDEBAR, justify="left", font=("Monospace", 10, "bold"), padx=12, pady=10).pack(fill="x", pady=(0, 10))
-
-                  btn_row = tk.Frame(c1, bg=BG_CARD)
-                  btn_row.pack(anchor="w")
-                  tk.Button(
-                      btn_row, text="Reconnect Ethernet / Renew DHCP",
-                      command=self.reconnect_net, bg=BLUE_PRI, fg="#ffffff", activebackground=BLUE_HOV,
-                      relief="flat", padx=12, pady=7, font=("Sans", 9, "bold"), cursor="hand2"
-                  ).pack(side="left", padx=(0, 8))
-                  tk.Button(
-                      btn_row, text="Set Cloudflare DNS (1.1.1.1)",
-                      command=lambda: subprocess.Popen(["bash", "-c", "echo nameserver 1.1.1.1 | sudo tee /etc/resolv.conf"]),
-                      bg=BG_SIDEBAR, fg=TEXT_PRI, activebackground=BLUE_PRI, activeforeground="#ffffff",
-                      relief="flat", padx=12, pady=7, font=("Sans", 9, "bold"), cursor="hand2"
-                  ).pack(side="left", padx=(0, 8))
-                  tk.Button(
-                      btn_row, text="Ping Test (1.1.1.1)",
-                      command=self.ping_test, bg=BG_SIDEBAR, fg="#0b66c3", activebackground=BLUE_PRI, activeforeground="#ffffff",
-                      relief="flat", padx=12, pady=7, font=("Sans", 9, "bold"), cursor="hand2"
-                  ).pack(side="left")
-
-                  self.ping_lbl = tk.Label(c1, text="", fg="#0f766e", bg=BG_CARD, font=("Monospace", 10, "bold"))
-                  self.ping_lbl.pack(anchor="w", pady=(10, 0))
+                  tk.Label(c3, text=out, fg=p["acc"], bg=p["side"], justify="left", font=("Monospace", 9, "bold"), padx=10, pady=8).pack(fill="x", pady=(0, 8))
+                  nr = tk.Frame(c3, bg=p["card"]); nr.pack(anchor="w")
+                  tk.Button(nr, text="Renew DHCP", command=self.reconnect_net, bg=p["acc"], fg="#ffffff", relief="flat", padx=12, pady=6, font=("Sans", 9, "bold")).pack(side="left", padx=(0, 6))
+                  tk.Button(nr, text="Set 1.1.1.1 DNS", command=lambda: subprocess.Popen(["bash", "-c", "echo nameserver 1.1.1.1 | sudo tee /etc/resolv.conf"]), bg=p["side"], fg=p["text"], relief="flat", padx=12, pady=6, font=("Sans", 9, "bold")).pack(side="left", padx=(0, 6))
+                  tk.Button(nr, text="Ping Test", command=self.ping_test, bg=p["side"], fg=p["text"], relief="flat", padx=12, pady=6, font=("Sans", 9, "bold")).pack(side="left")
+                  self.ping_lbl = tk.Label(c3, text="", fg="#10b981", bg=p["card"], font=("Monospace", 9, "bold"))
+                  self.ping_lbl.pack(anchor="w", pady=(6, 0))
 
               def reconnect_net(self):
                   subprocess.run(["sudo", "systemctl", "restart", "NetworkManager"], check=False)
                   subprocess.run(["sudo", "dhclient", "-v"], check=False)
-                  self.show_network()
+                  self.show_system()
 
               def ping_test(self):
                   res = subprocess.getoutput("ping -c 2 -W 2 1.1.1.1 | tail -n 2")
                   self.ping_lbl.config(text=res)
 
+              # TAB 6: Mobile Controls (Setting 14)
               def show_mobile(self):
                   self.clear("Mobile Buttons")
-                  tk.Label(self.content, text="Mobile Touch Controls & Button Resizer", fg=TEXT_PRI, bg=BG_MAIN, font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 4))
-                  tk.Label(self.content, text="Right-click any floating #4aa8ff button on screen to drag & reposition it.", fg=TEXT_SEC, bg=BG_MAIN).pack(anchor="w", pady=(0, 8))
+                  p = self.palette()
+                  tk.Label(self.content, text="14. Mobile Touch Controls & Button Resizer", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 4))
+                  tk.Label(self.content, text="Right-click any floating button on screen to drag & reposition it.", fg=p["sub"], bg=p["bg"]).pack(anchor="w", pady=(0, 8))
 
-                  top_row = tk.Frame(self.content, bg=BG_MAIN)
-                  top_row.pack(fill="x", pady=4)
-                  tk.Button(
-                      top_row, text="Launch Overlay",
-                      command=lambda: subprocess.Popen(["diveos-mobile-pad"]),
-                      bg=BLUE_PRI, fg="#ffffff", activebackground=BLUE_HOV, relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2"
-                  ).pack(side="left", padx=(0, 8))
-                  tk.Button(
-                      top_row, text="Close Overlay",
-                      command=lambda: subprocess.Popen(["pkill", "-f", "diveos-mobile-pad"]),
-                      bg="#e11d48", fg="#ffffff", relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2"
-                  ).pack(side="left")
+                  top_row = tk.Frame(self.content, bg=p["bg"]); top_row.pack(fill="x", pady=4)
+                  tk.Button(top_row, text="Launch Overlay", command=lambda: subprocess.Popen(["diveos-mobile-pad"]),
+                            bg=p["acc"], fg="#ffffff", relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
+                  tk.Button(top_row, text="Close Overlay", command=lambda: subprocess.Popen(["pkill", "-f", "diveos-mobile-pad"]),
+                            bg="#e11d48", fg="#ffffff", relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left")
 
                   os.makedirs(os.path.dirname(MOBILE_CFG), exist_ok=True)
                   if not os.path.exists(MOBILE_CFG):
@@ -798,71 +1194,49 @@ jobs:
                       self.after(350, self.show_mobile)
                       return
 
-                  with open(MOBILE_CFG) as f:
-                      btns = json.load(f)
-
-                  add_bar = tk.Frame(self.content, bg=BG_CARD, highlightbackground=BORDER_CLR, highlightthickness=1, padx=12, pady=8)
+                  btns = json.load(open(MOBILE_CFG))
+                  add_bar = tk.Frame(self.content, bg=p["card"], highlightbackground=p["border"], highlightthickness=1, padx=12, pady=8)
                   add_bar.pack(fill="x", pady=8)
-                  tk.Label(add_bar, text="Label:", fg=TEXT_PRI, bg=BG_CARD, font=("Sans", 9, "bold")).pack(side="left")
-                  lbl_e = tk.Entry(add_bar, width=7, bg=BG_SIDEBAR, fg=TEXT_PRI, relief="flat"); lbl_e.insert(0, "F"); lbl_e.pack(side="left", padx=6)
-                  tk.Label(add_bar, text="Key:", fg=TEXT_PRI, bg=BG_CARD, font=("Sans", 9, "bold")).pack(side="left")
-                  key_e = tk.Entry(add_bar, width=9, bg=BG_SIDEBAR, fg=TEXT_PRI, relief="flat"); key_e.insert(0, "f"); key_e.pack(side="left", padx=6)
-
-                  def pgrep_pad():
-                      return subprocess.call(["pgrep", "-f", "diveos-mobile-pad"], stdout=subprocess.DEVNULL) == 0
+                  tk.Label(add_bar, text="Label:", fg=p["text"], bg=p["card"], font=("Sans", 9, "bold")).pack(side="left")
+                  lbl_e = tk.Entry(add_bar, width=7, bg=p["side"], fg=p["text"], relief="flat"); lbl_e.insert(0, "F"); lbl_e.pack(side="left", padx=6)
+                  tk.Label(add_bar, text="Key:", fg=p["text"], bg=p["card"], font=("Sans", 9, "bold")).pack(side="left")
+                  key_e = tk.Entry(add_bar, width=9, bg=p["side"], fg=p["text"], relief="flat"); key_e.insert(0, "f"); key_e.pack(side="left", padx=6)
 
                   def reload_pad():
-                      with open(MOBILE_CFG, "w") as f:
-                          json.dump(btns, f, indent=2)
-                      if pgrep_pad():
+                      json.dump(btns, open(MOBILE_CFG, "w"), indent=2)
+                      if subprocess.call(["pgrep", "-f", "diveos-mobile-pad"], stdout=subprocess.DEVNULL) == 0:
                           subprocess.Popen(["pkill", "-f", "diveos-mobile-pad"])
                           self.after(180, lambda: subprocess.Popen(["diveos-mobile-pad"]))
 
                   def add_btn():
                       btns.append({"label": lbl_e.get(), "key": key_e.get(), "x": 320, "y": 280, "w": 64, "h": 64})
-                      reload_pad()
-                      self.show_mobile()
+                      reload_pad(); self.show_mobile()
 
-                  tk.Button(add_bar, text="+ Add Button", command=add_btn, bg=BLUE_PRI, fg="#ffffff", activebackground=BLUE_HOV, relief="flat", padx=12, pady=4, font=("Sans", 9, "bold"), cursor="hand2").pack(side="right")
+                  tk.Button(add_bar, text="+ Add Button", command=add_btn, bg=p["acc"], fg="#ffffff", relief="flat", padx=12, pady=4, font=("Sans", 9, "bold")).pack(side="right")
 
-                  list_frame = tk.Frame(self.content, bg=BG_CARD, highlightbackground=BORDER_CLR, highlightthickness=1, padx=12, pady=8)
+                  list_frame = tk.Frame(self.content, bg=p["card"], highlightbackground=p["border"], highlightthickness=1, padx=12, pady=8)
                   list_frame.pack(fill="both", expand=True)
 
                   for i, b in enumerate(btns):
-                      row = tk.Frame(list_frame, bg=BG_CARD)
-                      row.pack(fill="x", pady=3)
-                      tk.Label(row, text=f"{b['label']} [{b['key']}]", width=14, anchor="w", fg="#0b66c3", bg=BG_CARD, font=("Sans", 9, "bold")).pack(side="left")
-
-                      w_scale = tk.Scale(row, from_=40, to=180, orient="horizontal", length=110, showvalue=True, bg=BG_CARD, fg=TEXT_PRI, troughcolor=BG_SIDEBAR, activebackground=BLUE_PRI, highlightthickness=0, label="W")
-                      w_scale.set(b["w"])
-                      w_scale.pack(side="left", padx=4)
-
-                      h_scale = tk.Scale(row, from_=36, to=140, orient="horizontal", length=110, showvalue=True, bg=BG_CARD, fg=TEXT_PRI, troughcolor=BG_SIDEBAR, activebackground=BLUE_PRI, highlightthickness=0, label="H")
-                      h_scale.set(b["h"])
-                      h_scale.pack(side="left", padx=4)
-
-                      def apply_size(idx=i, ws=w_scale, hs=h_scale):
-                          btns[idx]["w"] = ws.get()
-                          btns[idx]["h"] = hs.get()
-                          reload_pad()
-
-                      tk.Button(row, text="Apply", command=apply_size, bg=BG_SIDEBAR, fg="#0b66c3", activebackground=BLUE_PRI, activeforeground="#ffffff", relief="flat", padx=10, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=4)
-
-                      def del_btn(idx=i):
-                          btns.pop(idx)
-                          reload_pad()
-                          self.show_mobile()
-
-                      tk.Button(row, text="X", command=del_btn, bg="#ffe4e6", fg="#be123c", relief="flat", padx=8, font=("Sans", 9, "bold"), cursor="hand2").pack(side="right")
+                      row = tk.Frame(list_frame, bg=p["card"]); row.pack(fill="x", pady=3)
+                      tk.Label(row, text=f"{b['label']} [{b['key']}]", width=14, anchor="w", fg=p["acc"], bg=p["card"], font=("Sans", 9, "bold")).pack(side="left")
+                      w_scale = tk.Scale(row, from_=40, to=180, orient="horizontal", length=110, bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0, label="W")
+                      w_scale.set(b["w"]); w_scale.pack(side="left", padx=4)
+                      h_scale = tk.Scale(row, from_=36, to=140, orient="horizontal", length=110, bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0, label="H")
+                      h_scale.set(b["h"]); h_scale.pack(side="left", padx=4)
+                      tk.Button(row, text="Apply", command=lambda idx=i, ws=w_scale, hs=h_scale: (btns[idx].update({"w": ws.get(), "h": hs.get()}), reload_pad()),
+                                bg=p["side"], fg=p["acc"], relief="flat", padx=10, font=("Sans", 9, "bold")).pack(side="left", padx=4)
+                      tk.Button(row, text="X", command=lambda idx=i: (btns.pop(idx), reload_pad(), self.show_mobile()),
+                                bg="#ffe4e6", fg="#be123c", relief="flat", padx=8, font=("Sans", 9, "bold")).pack(side="right")
 
           DiveOSSettings().mainloop()
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-settings
 
-          # Clean #4aa8ff DiveOS App Hub & Easy Installer
+          # DiveOS App Hub & Easy Installer (Bulletproof Python GitHub API Prism Launcher downloader)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-store
           #!/usr/bin/env python3
-          import os, subprocess, threading, tkinter as tk
+          import json, os, subprocess, threading, urllib.request, tkinter as tk
           from tkinter import filedialog
 
           BG_MAIN    = "#f4f9ff"
@@ -912,7 +1286,7 @@ jobs:
                   self.status.pack(anchor="w", padx=22, pady=(12, 0))
 
               def set_status(self, msg):
-                  self.status.config(text=msg)
+                  self.after(0, lambda: self.status.config(text=msg))
 
               def ensure_network(self):
                   rc = subprocess.call(["ping", "-c", "1", "-W", "2", "1.1.1.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -933,29 +1307,64 @@ jobs:
                       self.set_status(f"{label} installed successfully!" if rc == 0 else f"Failed to install {label}.")
                   threading.Thread(target=worker, daemon=True).start()
 
+              def find_prism_url(self):
+                  headers = {"User-Agent": "DiveOS-AppHub/5.2", "Accept": "application/vnd.github+json"}
+                  try:
+                      req = urllib.request.Request("https://api.github.com/repos/PrismLauncher/PrismLauncher/releases?per_page=5", headers=headers)
+                      with urllib.request.urlopen(req, timeout=15) as resp:
+                          releases = json.loads(resp.read().decode("utf-8"))
+                      for rel in releases:
+                          if rel.get("draft") or rel.get("prerelease"):
+                              continue
+                          for asset in rel.get("assets", []):
+                              name = asset.get("name", "").lower()
+                              url = asset.get("browser_download_url", "")
+                              if name.endswith(".appimage") and ("x86_64" in name or "amd64" in name or "linux" in name):
+                                  return url
+                  except Exception:
+                      pass
+                  return "https://github.com/PrismLauncher/PrismLauncher/releases/latest/download/PrismLauncher-Linux-x86_64.AppImage"
+
               def install_prism(self):
                   def worker():
                       self.set_status("Checking internet connection for Prism Launcher...")
                       if not self.ensure_network():
                           self.set_status("No internet connection. Check VirtualBox NAT adapter.")
                           return
-                      self.set_status("Downloading Prism Launcher AppImage from GitHub...")
+                      self.set_status("Finding latest Prism Launcher release on GitHub...")
+                      url = self.find_prism_url()
                       os.makedirs(os.path.expanduser("~/Applications"), exist_ok=True)
                       dest = os.path.expanduser("~/Applications/PrismLauncher.AppImage")
-                      cmd = (
-                          "URL=$(curl -s -H 'User-Agent: DiveOS' https://api.github.com/repos/PrismLauncher/PrismLauncher/releases/latest "
-                          "| grep -oE 'https://[^\"]+\\.AppImage\"' | tr -d '\"' | grep -i 'Linux' | grep -i 'x86_64' | head -n 1); "
-                          f"curl -fL \"$URL\" -o \"{dest}\" && chmod +x \"{dest}\""
-                      )
-                      subprocess.call(["bash", "-c", cmd])
-                      if os.path.exists(dest) and os.path.getsize(dest) > 1000000:
+                      try:
+                          req = urllib.request.Request(url, headers={"User-Agent": "DiveOS-AppHub/5.2"})
+                          with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as out:
+                              total = int(r.headers.get("Content-Length") or 0)
+                              done = 0
+                              while True:
+                                  chunk = r.read(262144)
+                                  if not chunk:
+                                      break
+                                  out.write(chunk)
+                                  done += len(chunk)
+                                  mb = done / (1024 * 1024)
+                                  if total > 0:
+                                      pct = int(done * 100 / total)
+                                      self.set_status(f"Downloading Prism Launcher... {mb:.1f} MB ({pct}%)")
+                                  else:
+                                      self.set_status(f"Downloading Prism Launcher... {mb:.1f} MB")
+                      except Exception as e:
+                          self.set_status(f"Download error: {e}")
+                          return
+
+                      if os.path.exists(dest) and os.path.getsize(dest) > 5000000:
+                          os.chmod(dest, 0o755)
                           os.makedirs(os.path.expanduser("~/.local/share/applications"), exist_ok=True)
                           with open(os.path.expanduser("~/.local/share/applications/prismlauncher.desktop"), "w") as f:
                               f.write(f"[Desktop Entry]\nName=Prism Launcher\nExec={dest} --appimage-extract-and-run\nType=Application\nCategories=Game;\n")
                           self.set_status("Prism Launcher installed! Launching now...")
                           subprocess.Popen([dest, "--appimage-extract-and-run"])
                       else:
-                          self.set_status("Prism Launcher download failed. Check network.")
+                          self.set_status("Prism Launcher download incomplete. Please retry.")
                   threading.Thread(target=worker, daemon=True).start()
 
               def install_local_file(self):
@@ -1024,7 +1433,6 @@ jobs:
 
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/autostart
           sudo chown -R user:user /home/user 2>/dev/null || true
-          rm -rf /home/user/.mozilla/firefox/*.default*/.parentlock 2>/dev/null || true
           chmod +x /home/user/Desktop/*.desktop 2>/dev/null || true
 
           (
