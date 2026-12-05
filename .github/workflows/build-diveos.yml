@@ -32,6 +32,8 @@ jobs:
           mkdir -p diveos-stage/config/includes.chroot/usr/share/wine/gecko
           mkdir -p diveos-stage/config/includes.chroot/etc/NetworkManager/conf.d
           mkdir -p diveos-stage/config/includes.chroot/etc/network
+          mkdir -p diveos-stage/config/includes.chroot/etc/sysctl.d
+          mkdir -p diveos-stage/config/includes.chroot/etc/apt/apt.conf.d
           mkdir -p diveos-stage/config/includes.chroot/etc/lightdm/lightdm.conf.d
           mkdir -p diveos-stage/config/includes.chroot/etc/systemd/system/lightdm.service.d
           mkdir -p diveos-stage/config/includes.chroot/etc/sudoers.d
@@ -44,6 +46,7 @@ jobs:
           mkdir -p diveos-stage/config/includes.chroot/etc/xdg/tint2
           mkdir -p diveos-stage/config/includes.chroot/etc/skel/.config/openbox
           mkdir -p diveos-stage/config/includes.chroot/etc/skel/.config/diveos
+          mkdir -p diveos-stage/config/includes.chroot/etc/skel/.config/pcmanfm/diveos
           mkdir -p diveos-stage/config/includes.chroot/etc/skel/Desktop
 
           # 1. Package List (Bookworm-verified packages with live-boot & live-config)
@@ -121,7 +124,22 @@ jobs:
           curl -fL "https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-x86_64.msi" \
             -o diveos-stage/config/includes.chroot/usr/share/wine/gecko/wine-gecko-2.47.4-x86_64.msi || true
 
-          # 4. NetworkManager Auto-DHCP, Zero-Prompt LightDM Autologin & Sudoers
+          # 4. Performance Tuning: Force IPv4 for fast VirtualBox NAT, low swappiness & Auto-DHCP
+          cat << "EOF" > diveos-stage/config/includes.chroot/etc/sysctl.d/99-diveos-perf.conf
+          net.ipv6.conf.all.disable_ipv6 = 1
+          net.ipv6.conf.default.disable_ipv6 = 1
+          vm.swappiness = 10
+          EOF
+
+          cat << "EOF" > diveos-stage/config/includes.chroot/etc/apt/apt.conf.d/99-diveos-fast
+          Acquire::ForceIPv4 "true";
+          Acquire::Retries "3";
+          Dpkg::Options {
+            "--force-confdef";
+            "--force-confold";
+          };
+          EOF
+
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/NetworkManager/conf.d/10-diveos-dhcp.conf
           [main]
           plugins=ifupdown,keyfile
@@ -159,7 +177,7 @@ jobs:
           EOF
           chmod 0440 diveos-stage/config/includes.chroot/etc/sudoers.d/diveos-user
 
-      - name: Stage DiveOS 5.2 macOS + Windows hybrid UI, themes & compositor configs
+      - name: Stage DiveOS 5.2 clean UI, Windows-style Desktop Grid & lightweight compositor
         run: |
           # Wallpaper & Anti-Aliased Squircle Icon Generator
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-gen-assets
@@ -228,7 +246,76 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-gen-assets
 
-          # Fixed Openbox Theme (parentrelative labels eliminate black titlebar strip!)
+          # PCManFM Desktop Config: Windows-style top-left downward column grid, clean wallpaper, right-click menu preserved
+          cat << "EOF" > diveos-stage/config/includes.chroot/etc/skel/.config/pcmanfm/diveos/desktop-items-0.conf
+          [*]
+          wallpaper_mode=stretch
+          wallpaper_common=1
+          wallpaper=/usr/share/diveos/wallpapers/diveblue.png
+          desktop_bg=#4aa8ff
+          desktop_fg=#ffffff
+          desktop_shadow=#0f2942
+          desktop_font=Sans Bold 9
+          show_wm_menu=1
+          sort=mtime;ascending;
+          show_documents=0
+          show_trash=0
+          show_mounts=0
+          EOF
+
+          # Background Watcher: Automatically puts any newly installed app onto Desktop (top-left downward grid) without touching preinstalled apps
+          cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-desktop-sync
+          #!/usr/bin/env python3
+          import glob, os, shutil, stat, time
+
+          BASELINE_FILE = os.path.expanduser("~/.config/diveos/preinstalled_apps.txt")
+          DESKTOP_DIR   = os.path.expanduser("~/Desktop")
+          APP_DIRS      = ["/usr/share/applications", os.path.expanduser("~/.local/share/applications")]
+
+          os.makedirs(os.path.dirname(BASELINE_FILE), exist_ok=True)
+          os.makedirs(DESKTOP_DIR, exist_ok=True)
+
+          def scan_all():
+              found = {}
+              for d in APP_DIRS:
+                  for path in glob.glob(os.path.join(d, "*.desktop")):
+                      found[os.path.basename(path)] = path
+              return found
+
+          # Record all preinstalled apps once at first boot so we never touch them
+          if not os.path.exists(BASELINE_FILE):
+              with open(BASELINE_FILE, "w") as f:
+                  for name in sorted(scan_all().keys()):
+                      f.write(name + "\n")
+
+          baseline = set(line.strip() for line in open(BASELINE_FILE) if line.strip())
+
+          def should_skip(path):
+              try:
+                  txt = open(path, errors="ignore").read()
+                  if "NoDisplay=true" in txt or "Hidden=true" in txt:
+                      return True
+              except Exception:
+                  pass
+              return False
+
+          while True:
+              current = scan_all()
+              for name, src in current.items():
+                  if name not in baseline:
+                      dst = os.path.join(DESKTOP_DIR, name)
+                      if not os.path.exists(dst) and not should_skip(src):
+                          try:
+                              shutil.copy2(src, dst)
+                              st = os.stat(dst)
+                              os.chmod(dst, st.st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                          except Exception:
+                              pass
+              time.sleep(2.5)
+          EOF
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-desktop-sync
+
+          # Clean #4aa8ff Openbox Theme
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/share/themes/DiveOS-Modern/openbox-3/themerc
           window.active.title.bg: flat solid
           window.active.title.bg.color: #4aa8ff
@@ -302,7 +389,7 @@ jobs:
           menu.border.width: 1
           EOF
 
-          # Complete Openbox rc.xml with ALL Close, Maximize, Iconify, Resize & Client mouse bindings!
+          # Complete Openbox rc.xml with working Close, Maximize, Minimize & Edge Resizing
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/rc.xml
           <?xml version="1.0" encoding="UTF-8"?>
           <openbox_config xmlns="http://openbox.org/3.4/rc" xmlns:xi="http://www.w3.org/2001/XInclude">
@@ -315,7 +402,7 @@ jobs:
               <followMouse>no</followMouse>
               <focusLast>yes</focusLast>
               <underMouse>no</underMouse>
-              <focusDelay>100</focusDelay>
+              <focusDelay>50</focusDelay>
               <raiseOnFocus>no</raiseOnFocus>
             </focus>
             <placement>
@@ -338,7 +425,7 @@ jobs:
               <number>1</number>
               <firstdesk>1</firstdesk>
               <names><name>DiveOS</name></names>
-              <popupTime>600</popupTime>
+              <popupTime>400</popupTime>
             </desktops>
             <resize>
               <drawContents>yes</drawContents>
@@ -444,7 +531,7 @@ jobs:
               <item label="File Manager"><action name="Execute"><command>pcmanfm</command></action></item>
               <item label="Terminal"><action name="Execute"><command>lxterminal</command></action></item>
               <separator/>
-              <item label="Restart Liquid Glass"><action name="Execute"><command>diveos-glass-engine</command></action></item>
+              <item label="Restart Compositor"><action name="Execute"><command>diveos-glass-engine</command></action></item>
               <item label="Reconfigure Openbox"><action name="Reconfigure"/></item>
               <separator/>
               <item label="Reboot"><action name="Execute"><command>sudo reboot</command></action></item>
@@ -453,74 +540,37 @@ jobs:
           </openbox_menu>
           EOF
 
-          # Smooth Picom Liquid Glass & Dynamic Config Engine
-          cat << "EOF" > diveos-stage/config/includes.chroot/etc/xdg/picom/picom.conf
-          backend = "glx";
-          vsync = true;
-          shadow = true;
-          shadow-radius = 18;
-          shadow-offset-x = -14;
-          shadow-offset-y = -10;
-          shadow-opacity = 0.22;
-          shadow-exclude = [
-            "window_type = 'desktop'",
-            "_GTK_FRAME_EXTENTS@:c"
-          ];
-          corner-radius = 14;
-          rounded-corners-exclude = [
-            "window_type = 'desktop'"
-          ];
-          blur-method = "dual_kawase";
-          blur-strength = 6;
-          blur-background = true;
-          blur-background-frame = true;
-          blur-background-fixed = true;
-          blur-background-exclude = [
-            "window_type = 'desktop'",
-            "_GTK_FRAME_EXTENTS@:c"
-          ];
-          inactive-opacity = 0.96;
-          active-opacity = 0.99;
-          menu-opacity = 0.95;
-          fading = true;
-          fade-delta = 4;
-          fade-in-step = 0.08;
-          fade-out-step = 0.08;
-          EOF
-
+          # Lightweight High-FPS Picom Compositor (Zero llvmpipe CPU lag, supports Round & Sharp corners!)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-glass-engine
           #!/bin/bash
           CFG_DIR="$HOME/.config/diveos"
           mkdir -p "$CFG_DIR"
           STATE_FILE="$CFG_DIR/glass_enabled"
           RADIUS_FILE="$CFG_DIR/corner_radius"
-          BLUR_FILE="$CFG_DIR/blur_strength"
           OPACITY_FILE="$CFG_DIR/inactive_opacity"
 
           [ -f "$STATE_FILE" ] || echo "1" > "$STATE_FILE"
           [ -f "$RADIUS_FILE" ] || echo "14" > "$RADIUS_FILE"
-          [ -f "$BLUR_FILE" ] || echo "6" > "$BLUR_FILE"
-          [ -f "$OPACITY_FILE" ] || echo "0.96" > "$OPACITY_FILE"
+          [ -f "$OPACITY_FILE" ] || echo "0.98" > "$OPACITY_FILE"
 
           pkill -x picom || true
-          sleep 0.2
+          sleep 0.15
 
           if [ "$(cat "$STATE_FILE")" = "0" ]; then
             exit 0
           fi
 
           RADIUS=$(cat "$RADIUS_FILE")
-          BLUR=$(cat "$BLUR_FILE")
           OPAC=$(cat "$OPACITY_FILE")
 
           cat << PEOF > "$CFG_DIR/picom-user.conf"
-          backend = "glx";
-          vsync = true;
+          backend = "xrender";
+          vsync = false;
           shadow = true;
-          shadow-radius = 18;
-          shadow-offset-x = -14;
-          shadow-offset-y = -10;
-          shadow-opacity = 0.22;
+          shadow-radius = 14;
+          shadow-offset-x = -10;
+          shadow-offset-y = -8;
+          shadow-opacity = 0.18;
           shadow-exclude = [
             "window_type = 'desktop'",
             "_GTK_FRAME_EXTENTS@:c"
@@ -529,29 +579,16 @@ jobs:
           rounded-corners-exclude = [
             "window_type = 'desktop'"
           ];
-          blur-method = "dual_kawase";
-          blur-strength = $BLUR;
-          blur-background = true;
-          blur-background-frame = true;
-          blur-background-fixed = true;
-          blur-background-exclude = [
-            "window_type = 'desktop'",
-            "_GTK_FRAME_EXTENTS@:c"
-          ];
           inactive-opacity = $OPAC;
-          active-opacity = 0.99;
-          menu-opacity = 0.95;
+          active-opacity = 1.0;
+          menu-opacity = 0.97;
           fading = true;
-          fade-delta = 4;
-          fade-in-step = 0.08;
-          fade-out-step = 0.08;
+          fade-delta = 3;
+          fade-in-step = 0.12;
+          fade-out-step = 0.12;
           PEOF
 
-          if glxinfo 2>/dev/null | grep -q "direct rendering: Yes"; then
-            picom --config "$CFG_DIR/picom-user.conf" -b
-          else
-            picom --backend xrender --corner-radius "$RADIUS" --fading --fade-delta 4 --fade-in-step 0.08 --fade-out-step 0.08 -b
-          fi
+          picom --config "$CFG_DIR/picom-user.conf" -b
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-glass-engine
 
@@ -559,7 +596,7 @@ jobs:
           rounded = 18
           border_width = 2
           border_sides = TBLR
-          background_color = #f4f9ff 90
+          background_color = #f4f9ff 94
           border_color = #4aa8ff 95
 
           rounded = 10
@@ -605,9 +642,9 @@ jobs:
           clock_padding = 8 2
           EOF
 
-      - name: Stage DiveOS 5.2 apps (Bulletproof Firefox, 14-Setting Control Center, App Hub & Autostart)
+      - name: Stage DiveOS 5.2 apps (Fast Firefox, 14-Setting Control Center & Reliable App Hub)
         run: |
-          # Bulletproof Firefox Launcher (Uses pure tmpfs profile so "Profile Missing" can never occur)
+          # High-Speed Bulletproof Firefox Launcher (RAM tmpfs profile + IPv6/bloat disabled for instant response)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-firefox
           #!/bin/bash
           PROF_DIR="/tmp/diveos-ff-profile-$(id -u)"
@@ -633,9 +670,23 @@ jobs:
           user_pref("browser.shell.checkDefaultBrowser", false);
           user_pref("browser.startup.homepage_override.mstone", "ignore");
           user_pref("datareporting.policy.dataSubmissionEnabled", false);
+          user_pref("toolkit.telemetry.enabled", false);
+          user_pref("toolkit.telemetry.unified", false);
+          user_pref("network.dns.disableIPv6", true);
+          user_pref("network.http.http3.enabled", false);
+          user_pref("browser.cache.disk.enable", false);
+          user_pref("browser.cache.memory.enable", true);
+          user_pref("browser.cache.memory.capacity", 131072);
+          user_pref("toolkit.cosmeticAnimations.enabled", false);
+          user_pref("browser.newtabpage.activity-stream.feeds.telemetry", false);
+          user_pref("browser.newtabpage.activity-stream.feeds.snippets", false);
+          user_pref("browser.newtabpage.activity-stream.feeds.section.topstories", false);
+          user_pref("extensions.pocket.enabled", false);
+          user_pref("dom.ipc.processCount", 2);
           JEOF
           fi
 
+          export MOZ_DISABLE_CONTENT_SANDBOX=1
           exec /usr/bin/firefox-esr --no-remote --profile "$PROF_DIR/default" "$@"
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-firefox
@@ -680,7 +731,7 @@ jobs:
                   self.all_btns = all_btns
                   self.overrideredirect(True)
                   self.attributes("-topmost", True)
-                  self.attributes("-alpha", 0.84)
+                  self.attributes("-alpha", 0.86)
                   self.configure(bg="#ffffff")
                   self.geometry(f"{data['w']}x{data['h']}+{data['x']}+{data['y']}")
 
@@ -743,7 +794,7 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-toggle
 
-          # 14-Setting macOS + Windows Hybrid DiveOS Control Center
+          # 14-Setting DiveOS Control Center (Includes Round vs. Sharp Window Corners Toggle!)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-settings
           #!/usr/bin/env python3
           import json, os, re, subprocess, tkinter as tk
@@ -758,8 +809,7 @@ jobs:
               "accent": "#4aa8ff",
               "win_layout": "windows",
               "radius": 14,
-              "blur": 6,
-              "opacity": 96,
+              "opacity": 98,
               "dock_style": "floating",
               "dock_height": 48,
               "glass": True,
@@ -788,7 +838,7 @@ jobs:
                   super().__init__()
                   self.state = load_state()
                   self.title("DiveOS Settings")
-                  self.geometry("920x610")
+                  self.geometry("920x620")
                   self.active_tab = "Appearance & Theme"
                   self.build_shell()
 
@@ -820,13 +870,13 @@ jobs:
                   tk.Label(header, text="macOS + Win11 Control Center", fg="#f0f8ff", bg=p["acc"], font=("Sans", 8)).pack(anchor="w")
 
                   self.content = tk.Frame(self, bg=p["bg"])
-                  self.content.pack(side="right", fill="both", expand=True, padx=24, pady=18)
+                  self.content.pack(side="right", fill="both", expand=True, padx=24, pady=16)
 
                   self.nav_buttons = {}
                   tabs = [
                       ("Appearance & Theme", self.show_appearance),
                       ("Window & Dock", self.show_window_dock),
-                      ("Wallpapers & Glass", self.show_wallpapers_glass),
+                      ("Wallpapers & Effects", self.show_wallpapers_glass),
                       ("Mouse & Display", self.show_display),
                       ("Sound, Time & Net", self.show_system),
                       ("Mobile Buttons", self.show_mobile),
@@ -840,8 +890,7 @@ jobs:
                       btn.pack(fill="x", padx=12, pady=3)
                       self.nav_buttons[label] = btn
 
-                  mapping = dict(tabs)
-                  mapping.get(self.active_tab, self.show_appearance)()
+                  dict(tabs).get(self.active_tab, self.show_appearance)()
 
               def clear(self, tab_name):
                   self.active_tab = tab_name
@@ -853,8 +902,8 @@ jobs:
 
               def card(self):
                   p = self.palette()
-                  f = tk.Frame(self.content, bg=p["card"], highlightbackground=p["border"], highlightthickness=1, padx=16, pady=12)
-                  f.pack(fill="x", pady=6)
+                  f = tk.Frame(self.content, bg=p["card"], highlightbackground=p["border"], highlightthickness=1, padx=16, pady=11)
+                  f.pack(fill="x", pady=5)
                   return f, p
 
               def apply_live_theme(self):
@@ -865,7 +914,7 @@ jobs:
                   inact_fg = "#94a3b8" if dark else "#486b8a"
                   menu_bg  = "#0f172a" if dark else "#ffffff"
                   menu_fg  = "#f8fafc" if dark else "#0f2942"
-                  dock_bg  = "#0f172a 90" if dark else "#f4f9ff 90"
+                  dock_bg  = "#0f172a 94" if dark else "#f4f9ff 94"
                   dock_fg  = "#f8fafc 100" if dark else "#0f2942 100"
 
                   themerc = f"""window.active.title.bg: flat solid
@@ -932,7 +981,7 @@ jobs:
 
                   is_float = self.state["dock_style"] == "floating"
                   h = self.state["dock_height"]
-                  rad = 18 if is_float else 0
+                  rad = 18 if (is_float and self.state["radius"] > 0) else 0
                   sz = f"76% {h}" if is_float else f"100% {h}"
                   mg = "0 10" if is_float else "0 0"
                   t1 = ("%H:%M:%S" if self.state["clock_sec"] else "%H:%M") if self.state["clock_24h"] else ("%I:%M:%S %p" if self.state["clock_sec"] else "%I:%M %p")
@@ -941,7 +990,7 @@ jobs:
           border_sides = TBLR
           background_color = {dock_bg}
           border_color = {acc} 95
-          rounded = 10
+          rounded = {8 if self.state["radius"] > 0 else 0}
           border_width = 1
           border_sides = TBLR
           background_color = {acc} 26
@@ -979,26 +1028,49 @@ jobs:
           clock_padding = 8 2
           """
                   subprocess.run(["sudo", "tee", "/etc/xdg/tint2/tint2rc"], input=tint.encode(), stdout=subprocess.DEVNULL)
-                  subprocess.Popen(["bash", "-c", "pkill -x tint2; sleep 0.2; tint2 &"])
+                  subprocess.Popen(["bash", "-c", "pkill -x tint2; sleep 0.15; tint2 &"])
                   self.build_shell()
 
-              # TAB 1: Appearance & Theme (Settings 1, 2, 3)
+              def apply_compositor(self, radius=None, opacity=None, glass=None, rebuild=False):
+                  if radius is not None: self.state["radius"] = radius
+                  if opacity is not None: self.state["opacity"] = opacity
+                  if glass is not None: self.state["glass"] = glass
+                  save_state(self.state)
+                  open(os.path.join(CFG_DIR, "glass_enabled"), "w").write("1" if self.state["glass"] else "0")
+                  open(os.path.join(CFG_DIR, "corner_radius"), "w").write(str(self.state["radius"]))
+                  open(os.path.join(CFG_DIR, "inactive_opacity"), "w").write(f"{self.state['opacity']/100.0:.2f}")
+                  subprocess.Popen(["diveos-glass-engine"])
+                  if rebuild:
+                      self.apply_live_theme()
+
+              # TAB 1: Appearance & Theme (Settings 1, 2, 3, 4)
               def show_appearance(self):
                   self.clear("Appearance & Theme")
                   p = self.palette()
-                  tk.Label(self.content, text="Appearance & Hybrid Theme", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 8))
+                  tk.Label(self.content, text="Appearance & Hybrid Theme", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 6))
+
+                  c0, p = self.card()
+                  tk.Label(c0, text="1. Window & Dock Corners (Round vs. Sharp)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  r0 = tk.Frame(c0, bg=p["card"]); r0.pack(anchor="w")
+                  is_round = self.state["radius"] > 0
+                  tk.Button(r0, text="Round Corners (macOS / Win11)", command=lambda: self.apply_compositor(radius=14, rebuild=True),
+                            bg=p["acc"] if is_round else p["side"], fg="#ffffff" if is_round else p["text"],
+                            relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
+                  tk.Button(r0, text="Sharp Corners (0px Classic)", command=lambda: self.apply_compositor(radius=0, rebuild=True),
+                            bg=p["acc"] if not is_round else p["side"], fg="#ffffff" if not is_round else p["text"],
+                            relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left")
 
                   c1, p = self.card()
-                  tk.Label(c1, text="1. Glass Theme Mode", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  tk.Label(c1, text="2. Theme Mode", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
                   r1 = tk.Frame(c1, bg=p["card"]); r1.pack(anchor="w")
-                  for m, lbl in [("light", "Light Frosted Glass"), ("dark", "Dark Midnight Glass")]:
+                  for m, lbl in [("light", "Clean Light Blue"), ("dark", "Dark Midnight Blue")]:
                       tk.Button(r1, text=lbl, command=lambda x=m: (self.state.update({"mode": x}), self.apply_live_theme()),
                                 bg=p["acc"] if self.state["mode"] == m else p["side"],
                                 fg="#ffffff" if self.state["mode"] == m else p["text"],
                                 relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
 
                   c2, p = self.card()
-                  tk.Label(c2, text="2. System Accent Color", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  tk.Label(c2, text="3. System Accent Color", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
                   r2 = tk.Frame(c2, bg=p["card"]); r2.pack(anchor="w")
                   accents = [
                       ("Dive Blue", "#4aa8ff"), ("Royal Indigo", "#6366f1"),
@@ -1010,7 +1082,7 @@ jobs:
                                 bg=hex_c, fg="#ffffff", relief="flat", padx=11, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 6))
 
                   c3, p = self.card()
-                  tk.Label(c3, text="3. Window Button Style (macOS vs Windows 11)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  tk.Label(c3, text="4. Window Button Layout (macOS Left vs. Windows Right)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
                   r3 = tk.Frame(c3, bg=p["card"]); r3.pack(anchor="w")
                   for lay, lbl in [("windows", "Windows 11 Style (Right: - [] X)"), ("macos", "macOS Style (Left: X - +)")]:
                       tk.Button(r3, text=lbl, command=lambda l=lay: (self.state.update({"win_layout": l}), self.apply_live_theme()),
@@ -1018,14 +1090,14 @@ jobs:
                                 fg="#ffffff" if self.state["win_layout"] == lay else p["text"],
                                 relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
 
-              # TAB 2: Window & Dock (Settings 4, 5, 6)
+              # TAB 2: Window & Dock (Settings 5, 6, 7)
               def show_window_dock(self):
                   self.clear("Window & Dock")
                   p = self.palette()
                   tk.Label(self.content, text="Window Shape & Dock Layout", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 8))
 
                   c1, p = self.card()
-                  tk.Label(c1, text="4. Dock Layout Style", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  tk.Label(c1, text="5. Dock Layout Style", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
                   r1 = tk.Frame(c1, bg=p["card"]); r1.pack(anchor="w")
                   for ds, lbl in [("floating", "macOS Floating Pill Dock"), ("taskbar", "Windows 11 Full-Width Taskbar")]:
                       tk.Button(r1, text=lbl, command=lambda d=ds: (self.state.update({"dock_style": d}), self.apply_live_theme()),
@@ -1034,72 +1106,57 @@ jobs:
                                 relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
 
                   c2, p = self.card()
-                  tk.Label(c2, text="5. Dock Height (px)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w")
+                  tk.Label(c2, text="6. Dock Height (px)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w")
                   dh = tk.Scale(c2, from_=38, to=68, orient="horizontal", bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0)
                   dh.set(self.state["dock_height"]); dh.pack(fill="x", pady=4)
                   tk.Button(c2, text="Apply Dock Height", command=lambda: (self.state.update({"dock_height": dh.get()}), self.apply_live_theme()),
                             bg=p["acc"], fg="#ffffff", relief="flat", padx=14, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(anchor="w")
 
                   c3, p = self.card()
-                  tk.Label(c3, text="6. Window Corner Radius (0 = Sharp, 14 = Windows/macOS, 20 = Pill)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w")
+                  tk.Label(c3, text="7. Custom Window Corner Radius (0 = Sharp, 14 = Round, 20 = Extra Round)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w")
                   cr = tk.Scale(c3, from_=0, to=20, orient="horizontal", bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0)
                   cr.set(self.state["radius"]); cr.pack(fill="x", pady=4)
-                  tk.Button(c3, text="Apply Corner Radius", command=lambda: self.apply_compositor(radius=cr.get()),
+                  tk.Button(c3, text="Apply Corner Radius", command=lambda: self.apply_compositor(radius=cr.get(), rebuild=True),
                             bg=p["acc"], fg="#ffffff", relief="flat", padx=14, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(anchor="w")
 
-              def apply_compositor(self, radius=None, blur=None, opacity=None, glass=None):
-                  if radius is not None: self.state["radius"] = radius
-                  if blur is not None: self.state["blur"] = blur
-                  if opacity is not None: self.state["opacity"] = opacity
-                  if glass is not None: self.state["glass"] = glass
-                  save_state(self.state)
-                  open(os.path.join(CFG_DIR, "glass_enabled"), "w").write("1" if self.state["glass"] else "0")
-                  open(os.path.join(CFG_DIR, "corner_radius"), "w").write(str(self.state["radius"]))
-                  open(os.path.join(CFG_DIR, "blur_strength"), "w").write(str(self.state["blur"]))
-                  open(os.path.join(CFG_DIR, "inactive_opacity"), "w").write(f"{self.state['opacity']/100.0:.2f}")
-                  subprocess.Popen(["diveos-glass-engine"])
+              def set_wallpaper(self, path):
+                  subprocess.Popen(["pcmanfm", "--profile", "diveos", "--set-wallpaper", path])
+                  subprocess.Popen(["feh", "--bg-scale", path])
 
-              # TAB 3: Wallpapers & Glass (Settings 7, 8, 9)
+              # TAB 3: Wallpapers & Effects (Settings 8, 9)
               def show_wallpapers_glass(self):
-                  self.clear("Wallpapers & Glass")
+                  self.clear("Wallpapers & Effects")
                   p = self.palette()
-                  tk.Label(self.content, text="Wallpapers & Liquid Glass Effects", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 8))
+                  tk.Label(self.content, text="Wallpapers & Smooth Window Effects", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 8))
 
                   c1, p = self.card()
-                  tk.Label(c1, text="7. Desktop Wallpapers", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  tk.Label(c1, text="8. Desktop Wallpapers", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
                   wp_row = tk.Frame(c1, bg=p["card"]); wp_row.pack(anchor="w")
                   for name in ["diveblue.png", "sonoma.png", "bloom.png", "ocean.png", "midnight.png", "aurora.png"]:
                       path = f"/usr/share/diveos/wallpapers/{name}"
                       tk.Button(wp_row, text=name.replace(".png", "").title(),
-                                command=lambda wp=path: subprocess.Popen(["feh", "--bg-scale", wp]),
+                                command=lambda wp=path: self.set_wallpaper(wp),
                                 bg=p["side"], fg=p["text"], activebackground=p["acc"], activeforeground="#ffffff",
                                 relief="flat", padx=10, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 6))
                   tk.Button(c1, text="Browse Custom Wallpaper Image...", command=self.pick_wallpaper,
                             bg=p["acc"], fg="#ffffff", relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(anchor="w", pady=(10, 0))
 
-                  c2, p = self.card()
-                  tk.Label(c2, text="8. Liquid Glass Blur Strength (0 – 12)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w")
-                  bl = tk.Scale(c2, from_=0, to=12, orient="horizontal", bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0)
-                  bl.set(self.state["blur"]); bl.pack(fill="x", pady=4)
-                  tk.Button(c2, text="Apply Blur Strength", command=lambda: self.apply_compositor(blur=bl.get()),
-                            bg=p["acc"], fg="#ffffff", relief="flat", padx=14, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(anchor="w")
-
                   c3, p = self.card()
-                  tk.Label(c3, text="9. Background Window Opacity (%)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w")
-                  op = tk.Scale(c3, from_=75, to=100, orient="horizontal", bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0)
+                  tk.Label(c3, text="9. Background Window Opacity & Animations", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w")
+                  op = tk.Scale(c3, from_=80, to=100, orient="horizontal", bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0)
                   op.set(self.state["opacity"]); op.pack(fill="x", pady=4)
                   r3 = tk.Frame(c3, bg=p["card"]); r3.pack(anchor="w")
                   tk.Button(r3, text="Apply Opacity", command=lambda: self.apply_compositor(opacity=op.get()),
                             bg=p["acc"], fg="#ffffff", relief="flat", padx=14, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
                   self.glass_var = tk.BooleanVar(value=self.state["glass"])
-                  tk.Checkbutton(r3, text="Enable Compositor Animations & Blur", variable=self.glass_var,
+                  tk.Checkbutton(r3, text="Enable Smooth Animations & Rounded Corners", variable=self.glass_var,
                                  command=lambda: self.apply_compositor(glass=self.glass_var.get()),
                                  bg=p["card"], fg=p["text"], selectcolor=p["side"], font=("Sans", 9, "bold")).pack(side="left")
 
               def pick_wallpaper(self):
                   fp = filedialog.askopenfilename(filetypes=[("Images", "*.png *.jpg *.jpeg *.webp")])
                   if fp:
-                      subprocess.Popen(["feh", "--bg-scale", fp])
+                      self.set_wallpaper(fp)
 
               # TAB 4: Mouse & Display (Settings 10, 11)
               def show_display(self):
@@ -1233,10 +1290,10 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-settings
 
-          # DiveOS App Hub & Easy Installer (Bulletproof Python GitHub API Prism Launcher downloader)
+          # DiveOS App Hub & Easy Installer (Non-interactive IPv4 apt-get + automatic Desktop grid shortcuts!)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-store
           #!/usr/bin/env python3
-          import json, os, subprocess, threading, urllib.request, tkinter as tk
+          import json, os, shutil, stat, subprocess, threading, urllib.request, tkinter as tk
           from tkinter import filedialog
 
           BG_MAIN    = "#f4f9ff"
@@ -1288,23 +1345,71 @@ jobs:
               def set_status(self, msg):
                   self.after(0, lambda: self.status.config(text=msg))
 
+              def pin_to_desktop(self, desktop_src=None, custom_name=None, custom_exec=None, custom_icon="application-x-executable"):
+                  desk = os.path.expanduser("~/Desktop")
+                  os.makedirs(desk, exist_ok=True)
+                  if desktop_src and os.path.exists(desktop_src):
+                      dst = os.path.join(desk, os.path.basename(desktop_src))
+                      shutil.copy2(desktop_src, dst)
+                      os.chmod(dst, 0o755)
+                      return
+                  if custom_name and custom_exec:
+                      safe = "".join(c if c.isalnum() else "_" for c in custom_name).lower()
+                      dst = os.path.join(desk, f"user_{safe}.desktop")
+                      with open(dst, "w") as f:
+                          f.write(f"[Desktop Entry]\nName={custom_name}\nExec={custom_exec}\nIcon={custom_icon}\nType=Application\nCategories=Application;\n")
+                      os.chmod(dst, 0o755)
+
               def ensure_network(self):
-                  rc = subprocess.call(["ping", "-c", "1", "-W", "2", "1.1.1.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  rc = subprocess.call(["ping", "-4", "-c", "1", "-W", "2", "1.1.1.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                   if rc != 0:
-                      subprocess.call(["sudo", "dhclient", "-v"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                      rc = subprocess.call(["ping", "-c", "1", "-W", "2", "1.1.1.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                      subprocess.call(["sudo", "dhclient", "-4", "-v"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                      rc = subprocess.call(["ping", "-4", "-c", "1", "-W", "2", "1.1.1.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                   return rc == 0
 
               def install_apt(self, pkg, label):
                   def worker():
+                      desktop_file = f"/usr/share/applications/{pkg}.desktop"
+                      if os.path.exists(desktop_file):
+                          self.pin_to_desktop(desktop_src=desktop_file)
+                          self.set_status(f"{label} is already installed! Shortcut added to Desktop.")
+                          return
+
                       self.set_status(f"Checking internet connection for {label}...")
                       if not self.ensure_network():
                           self.set_status("No internet connection. Check VirtualBox NAT adapter.")
                           return
-                      self.set_status(f"Updating package index & installing {label}...")
-                      subprocess.call(["sudo", "apt-get", "update"])
-                      rc = subprocess.call(["sudo", "apt-get", "install", "-y", pkg])
-                      self.set_status(f"{label} installed successfully!" if rc == 0 else f"Failed to install {label}.")
+
+                      self.set_status(f"Updating Debian package list for {label}...")
+                      env = os.environ.copy()
+                      env["DEBIAN_FRONTEND"] = "noninteractive"
+                      subprocess.run(["sudo", "dpkg", "--configure", "-a"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                      subprocess.run(
+                          ["sudo", "-E", "apt-get", "-o", "Acquire::ForceIPv4=true", "update"],
+                          env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                      )
+
+                      self.set_status(f"Installing {label}...")
+                      res = subprocess.run(
+                          [
+                              "sudo", "-E", "apt-get",
+                              "-o", "Acquire::ForceIPv4=true",
+                              "-o", "Dpkg::Options::=--force-confdef",
+                              "-o", "Dpkg::Options::=--force-confold",
+                              "install", "-y", pkg
+                          ],
+                          env=env, capture_output=True, text=True
+                      )
+                      if res.returncode == 0:
+                          if os.path.exists(desktop_file):
+                              self.pin_to_desktop(desktop_src=desktop_file)
+                          else:
+                              self.pin_to_desktop(custom_name=label, custom_exec=pkg, custom_icon=pkg)
+                          self.set_status(f"{label} installed & added to Desktop!")
+                      else:
+                          err = (res.stderr or res.stdout or "Unknown apt error").strip().splitlines()
+                          last_err = err[-1][:75] if err else "apt-get returned non-zero"
+                          self.set_status(f"Install failed: {last_err}")
                   threading.Thread(target=worker, daemon=True).start()
 
               def find_prism_url(self):
@@ -1359,9 +1464,11 @@ jobs:
                       if os.path.exists(dest) and os.path.getsize(dest) > 5000000:
                           os.chmod(dest, 0o755)
                           os.makedirs(os.path.expanduser("~/.local/share/applications"), exist_ok=True)
-                          with open(os.path.expanduser("~/.local/share/applications/prismlauncher.desktop"), "w") as f:
-                              f.write(f"[Desktop Entry]\nName=Prism Launcher\nExec={dest} --appimage-extract-and-run\nType=Application\nCategories=Game;\n")
-                          self.set_status("Prism Launcher installed! Launching now...")
+                          app_desktop = os.path.expanduser("~/.local/share/applications/prismlauncher.desktop")
+                          with open(app_desktop, "w") as f:
+                              f.write(f"[Desktop Entry]\nName=Prism Launcher\nExec={dest} --appimage-extract-and-run\nIcon=applications-games\nType=Application\nCategories=Game;\n")
+                          self.pin_to_desktop(desktop_src=app_desktop)
+                          self.set_status("Prism Launcher installed & added to Desktop! Launching...")
                           subprocess.Popen([dest, "--appimage-extract-and-run"])
                       else:
                           self.set_status("Prism Launcher download incomplete. Please retry.")
@@ -1371,19 +1478,30 @@ jobs:
                   p = filedialog.askopenfilename(initialdir=os.path.expanduser("~/Downloads"))
                   if not p:
                       return
+                  base = os.path.splitext(os.path.basename(p))[0]
                   if p.endswith(".deb"):
-                      subprocess.Popen(["lxterminal", "-e", f"sudo apt-get update && sudo apt-get install -y '{p}'; read -p 'Done. Press Enter...'"])
+                      subprocess.Popen(["lxterminal", "-e", f"sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::ForceIPv4=true update && sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::ForceIPv4=true install -y '{p}'; read -p 'Done. Press Enter...'"])
                   elif p.endswith(".AppImage"):
-                      os.chmod(p, 0o755)
-                      subprocess.Popen([p, "--appimage-extract-and-run"])
+                      os.makedirs(os.path.expanduser("~/Applications"), exist_ok=True)
+                      dst = os.path.expanduser(f"~/Applications/{os.path.basename(p)}")
+                      if os.path.abspath(p) != os.path.abspath(dst):
+                          shutil.copy2(p, dst)
+                      os.chmod(dst, 0o755)
+                      self.pin_to_desktop(custom_name=base, custom_exec=f"'{dst}' --appimage-extract-and-run")
+                      subprocess.Popen([dst, "--appimage-extract-and-run"])
                   elif p.lower().endswith((".exe", ".msi")):
-                      subprocess.Popen(["wine", p])
+                      os.makedirs(os.path.expanduser("~/Applications"), exist_ok=True)
+                      dst = os.path.expanduser(f"~/Applications/{os.path.basename(p)}")
+                      if os.path.abspath(p) != os.path.abspath(dst):
+                          shutil.copy2(p, dst)
+                      self.pin_to_desktop(custom_name=base, custom_exec=f"wine '{dst}'")
+                      subprocess.Popen(["wine", dst])
 
           DiveOSStore().mainloop()
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-store
 
-          # Desktop Launchers, MIME Associations, Openbox Autostart & Finalize Hook
+          # Desktop Launchers & MIME Associations (Preinstalled apps stay in Dock/Menu; Desktop stays clean for user-installed apps!)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/share/applications/diveos-settings.desktop
           [Desktop Entry]
           Name=DiveOS Settings
@@ -1420,9 +1538,6 @@ jobs:
           Type=Application
           EOF
 
-          cp diveos-stage/config/includes.chroot/usr/share/applications/diveos-settings.desktop diveos-stage/config/includes.chroot/etc/skel/Desktop/
-          cp diveos-stage/config/includes.chroot/usr/share/applications/diveos-store.desktop diveos-stage/config/includes.chroot/etc/skel/Desktop/
-
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/skel/.config/mimeapps.list
           [Default Applications]
           application/x-ms-dos-executable=diveos-wine.desktop
@@ -1431,25 +1546,24 @@ jobs:
           application/vnd.debian.binary-package=gdebi.desktop
           EOF
 
+          # Fast, Clean Openbox Autostart (Launches PCManFM Windows-style Desktop Grid, Desktop Sync Watcher, Lightweight Compositor & Dock)
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/autostart
           sudo chown -R user:user /home/user 2>/dev/null || true
-          chmod +x /home/user/Desktop/*.desktop 2>/dev/null || true
+          mkdir -p /home/user/Desktop /home/user/Downloads /home/user/Applications
 
           (
             sudo systemctl start NetworkManager 2>/dev/null || true
             for iface in $(ls /sys/class/net | grep -v lo); do
               sudo ip link set "$iface" up 2>/dev/null || true
             done
-            sudo dhclient -nw 2>/dev/null || true
+            sudo dhclient -4 -nw 2>/dev/null || true
           ) &
 
           [ -f /usr/share/diveos/wallpapers/diveblue.png ] || sudo diveos-gen-assets
-          feh --bg-scale /usr/share/diveos/wallpapers/diveblue.png &
-
+          pcmanfm --desktop --profile diveos &
+          diveos-desktop-sync &
           diveos-glass-engine &
           tint2 &
-
-          WINEDLLOVERRIDES="mscoree,mshtml=" wineboot -u >/dev/null 2>&1 &
           EOF
 
           cat << "EOF" > diveos-stage/config/hooks/normal/0200-diveos-finalize.hook.chroot
