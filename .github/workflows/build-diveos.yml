@@ -189,9 +189,9 @@ jobs:
           EOF
           chmod 0440 diveos-stage/config/includes.chroot/etc/sudoers.d/diveos-user
 
-      - name: Stage DiveOS 5.3 modern #4aa8ff UI, visible desktop drag & compositor
+      - name: Stage DiveOS 5.3 modern #4aa8ff UI, desktop quick actions & compositor
         run: |
-          # Modern Wallpapers & Anti-Aliased Squircle Icon Generator (Settings, Store, Task Manager, Terminal, Mobile)
+          # Modern Wallpapers & Anti-Aliased Squircle Icon Generator
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-gen-assets
           #!/usr/bin/env python3
           import os
@@ -238,8 +238,13 @@ jobs:
               S = 256
               im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
               d = ImageDraw.Draw(im)
-              d.rounded_rectangle([14, 14, S - 14, S - 14], radius=64, fill=bg, outline=(255, 255, 255, 200), width=6)
-              if shape == "gear":
+              d.rounded_rectangle([14, 14, S - 14, S - 14], radius=64, fill=bg, outline=(255, 255, 255, 210), width=6)
+              if shape == "start":
+                  d.rounded_rectangle([64, 64, 120, 120], radius=14, fill=fg)
+                  d.rounded_rectangle([136, 64, 192, 120], radius=14, fill=(214, 238, 255, 255))
+                  d.rounded_rectangle([64, 136, 120, 192], radius=14, fill=(214, 238, 255, 255))
+                  d.rounded_rectangle([136, 136, 192, 192], radius=14, fill=fg)
+              elif shape == "gear":
                   d.ellipse([80, 80, 176, 176], outline=fg, width=20)
                   for deg in range(0, 360, 45):
                       d.pieslice([62, 62, 194, 194], deg - 10, deg + 10, fill=fg)
@@ -259,6 +264,7 @@ jobs:
               im = im.resize((64, 64), Image.LANCZOS)
               im.save(f"/usr/share/diveos/icons/{fname}")
 
+          make_icon("start.png",    (42, 148, 252, 255), (255, 255, 255, 255), "start")
           make_icon("settings.png", (74, 168, 255, 255), (255, 255, 255, 255), "gear")
           make_icon("store.png",    (32, 136, 240, 255), (255, 255, 255, 255), "store")
           make_icon("taskmgr.png",  (14, 165, 233, 255), (255, 255, 255, 255), "taskmgr")
@@ -266,6 +272,98 @@ jobs:
           make_icon("mobile.png",   (74, 168, 255, 255), (255, 255, 255, 255), "pad")
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-gen-assets
+
+          # Quick On-Screen Pill Toast Helper (diveos-osd "Message")
+          cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-osd
+          #!/usr/bin/env python3
+          import sys, tkinter as tk
+
+          msg = " ".join(sys.argv[1:]).strip() or "DiveOS"
+          root = tk.Tk()
+          root.overrideredirect(True)
+          root.attributes("-topmost", True)
+          root.configure(bg="#4aa8ff")
+
+          inner = tk.Frame(root, bg="#0f2942", padx=18, pady=9)
+          inner.pack(padx=2, pady=2)
+          tk.Label(inner, text=msg, fg="#ffffff", bg="#0f2942", font=("Sans", 10, "bold")).pack()
+
+          root.update_idletasks()
+          sw = root.winfo_screenwidth()
+          w = root.winfo_reqwidth()
+          h = root.winfo_reqheight()
+          x = max(12, (sw - w) // 2)
+          root.geometry(f"{w}x{h}+{x}+24")
+          root.after(1350, root.destroy)
+          root.mainloop()
+          EOF
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-osd
+
+          # Right-Click Desktop Wallpaper Cycler (Cycles through all DiveOS wallpapers smoothly)
+          cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-wallpaper-cycle
+          #!/usr/bin/env python3
+          import glob, os, subprocess
+
+          WP_DIR = "/usr/share/diveos/wallpapers"
+          CFG_DIR = os.path.expanduser("~/.config/diveos")
+          STATE_FILE = os.path.join(CFG_DIR, "current_wallpaper")
+          os.makedirs(CFG_DIR, exist_ok=True)
+
+          wps = sorted(
+              p for p in glob.glob(os.path.join(WP_DIR, "*"))
+              if p.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
+          )
+          if not wps:
+              raise SystemExit(0)
+
+          curr = open(STATE_FILE).read().strip() if os.path.exists(STATE_FILE) else os.path.join(WP_DIR, "diveblue.png")
+          if curr in wps:
+              nxt = wps[(wps.index(curr) + 1) % len(wps)]
+          else:
+              nxt = wps[0]
+
+          with open(STATE_FILE, "w") as f:
+              f.write(nxt + "\n")
+
+          subprocess.Popen(["pcmanfm", "--profile", "diveos", "--set-wallpaper", nxt])
+          subprocess.Popen(["feh", "--bg-scale", nxt])
+          label = os.path.splitext(os.path.basename(nxt))[0].title()
+          subprocess.Popen(["diveos-osd", f"Wallpaper: {label}"])
+          EOF
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-wallpaper-cycle
+
+          # Right-Click Desktop Icon Lock / Unlock Toggle (Snapshots & enforces desktop icon positions)
+          cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-icon-lock
+          #!/usr/bin/env python3
+          import os, shutil, subprocess, time
+
+          CFG_DIR     = os.path.expanduser("~/.config/diveos")
+          PCMANFM_DIR = os.path.expanduser("~/.config/pcmanfm/diveos")
+          ITEMS_FILE  = os.path.join(PCMANFM_DIR, "desktop-items-0.conf")
+          LOCK_FILE   = os.path.join(CFG_DIR, "icons_locked")
+          SNAP_FILE   = os.path.join(CFG_DIR, "desktop-items-locked.conf")
+
+          os.makedirs(CFG_DIR, exist_ok=True)
+          os.makedirs(PCMANFM_DIR, exist_ok=True)
+
+          locked = (open(LOCK_FILE).read().strip() == "1") if os.path.exists(LOCK_FILE) else False
+
+          if not locked:
+              # Flush PCManFM's current icon coordinates to disk, snapshot them, and lock
+              subprocess.run(["pcmanfm", "--desktop-off"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+              time.sleep(0.25)
+              if os.path.exists(ITEMS_FILE):
+                  shutil.copy2(ITEMS_FILE, SNAP_FILE)
+              with open(LOCK_FILE, "w") as f:
+                  f.write("1\n")
+              subprocess.Popen(["pcmanfm", "--desktop", "--profile", "diveos"])
+              subprocess.Popen(["diveos-osd", "Desktop Icons: Locked"])
+          else:
+              with open(LOCK_FILE, "w") as f:
+                  f.write("0\n")
+              subprocess.Popen(["diveos-osd", "Desktop Icons: Unlocked"])
+          EOF
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-icon-lock
 
           # LibFM config so double-clicking ANY desktop app icon launches immediately without script dialogs
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/xdg/libfm/libfm.conf
@@ -294,16 +392,20 @@ jobs:
           show_mounts=0
           EOF
 
-          # Desktop Watcher: Places newly installed user apps in top-left downward grid (ignores preinstalled apps)
+          # Desktop Watcher: Places newly installed apps on Desktop & enforces locked icon coordinates
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-desktop-sync
           #!/usr/bin/env python3
-          import glob, os, shutil, stat, time
+          import glob, os, shutil, stat, subprocess, time
 
-          BASELINE_FILE = os.path.expanduser("~/.config/diveos/preinstalled_apps.txt")
+          CFG_DIR       = os.path.expanduser("~/.config/diveos")
+          BASELINE_FILE = os.path.join(CFG_DIR, "preinstalled_apps.txt")
+          LOCK_FILE     = os.path.join(CFG_DIR, "icons_locked")
+          SNAP_FILE     = os.path.join(CFG_DIR, "desktop-items-locked.conf")
+          ITEMS_FILE    = os.path.expanduser("~/.config/pcmanfm/diveos/desktop-items-0.conf")
           DESKTOP_DIR   = os.path.expanduser("~/Desktop")
           APP_DIRS      = ["/usr/share/applications", os.path.expanduser("~/.local/share/applications")]
 
-          os.makedirs(os.path.dirname(BASELINE_FILE), exist_ok=True)
+          os.makedirs(CFG_DIR, exist_ok=True)
           os.makedirs(DESKTOP_DIR, exist_ok=True)
 
           def scan_all():
@@ -329,19 +431,53 @@ jobs:
                   pass
               return False
 
+          def is_locked():
+              try:
+                  return os.path.exists(LOCK_FILE) and open(LOCK_FILE).read().strip() == "1"
+              except Exception:
+                  return False
+
+          tick = 0
           while True:
-              current = scan_all()
-              for name, src in current.items():
-                  if name not in baseline:
-                      dst = os.path.join(DESKTOP_DIR, name)
-                      if not os.path.exists(dst) and not should_skip(src):
-                          try:
-                              shutil.copy2(src, dst)
-                              st = os.stat(dst)
-                              os.chmod(dst, st.st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-                          except Exception:
-                              pass
-              time.sleep(2.5)
+              # 1. Enforce locked icon positions if user dragged an icon while locked
+              if is_locked() and os.path.exists(SNAP_FILE) and os.path.exists(ITEMS_FILE):
+                  try:
+                      snap_txt = open(SNAP_FILE, errors="ignore").read()
+                      curr_txt = open(ITEMS_FILE, errors="ignore").read()
+                      if curr_txt != snap_txt:
+                          shutil.copy2(SNAP_FILE, ITEMS_FILE)
+                          subprocess.run(["pcmanfm", "--desktop-off"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                          time.sleep(0.15)
+                          subprocess.Popen(["pcmanfm", "--desktop", "--profile", "diveos"])
+                          subprocess.Popen(["diveos-osd", "Icons Locked (Right-click Desktop to Unlock)"])
+                  except Exception:
+                      pass
+
+              # 2. Auto-place newly installed user apps onto Desktop every ~2.5s
+              if tick % 5 == 0:
+                  added_new = False
+                  current = scan_all()
+                  for name, src in current.items():
+                      if name not in baseline:
+                          dst = os.path.join(DESKTOP_DIR, name)
+                          if not os.path.exists(dst) and not should_skip(src):
+                              try:
+                                  shutil.copy2(src, dst)
+                                  st = os.stat(dst)
+                                  os.chmod(dst, st.st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                                  added_new = True
+                              except Exception:
+                                  pass
+                  if added_new and is_locked():
+                      time.sleep(0.8)
+                      subprocess.run(["pcmanfm", "--desktop-off"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                      time.sleep(0.2)
+                      if os.path.exists(ITEMS_FILE):
+                          shutil.copy2(ITEMS_FILE, SNAP_FILE)
+                      subprocess.Popen(["pcmanfm", "--desktop", "--profile", "diveos"])
+
+              tick += 1
+              time.sleep(0.5)
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-desktop-sync
 
@@ -419,7 +555,7 @@ jobs:
           menu.border.width: 1
           EOF
 
-          # Openbox rc.xml (Includes Ctrl+Shift+Esc shortcut for Task Manager & Ctrl+Alt+T for DiveOS Terminal)
+          # Openbox rc.xml (Includes Alt+F1 Start Menu, Ctrl+Shift+Esc Task Manager & Ctrl+Alt+T DiveOS Terminal)
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/rc.xml
           <?xml version="1.0" encoding="UTF-8"?>
           <openbox_config xmlns="http://openbox.org/3.4/rc" xmlns:xi="http://www.w3.org/2001/XInclude">
@@ -469,6 +605,7 @@ jobs:
               <right>0</right>
             </margins>
             <keyboard>
+              <keybind key="A-F1"><action name="Execute"><command>diveos-launcher</command></action></keybind>
               <keybind key="A-F4"><action name="Close"/></keybind>
               <keybind key="A-F10"><action name="ToggleMaximize"/></keybind>
               <keybind key="A-F9"><action name="Iconify"/></keybind>
@@ -550,10 +687,15 @@ jobs:
           </openbox_config>
           EOF
 
+          # Desktop Right-Click Context Menu (With Next Wallpaper & Lock/Unlock Desktop Icons)
           cat << "EOF" > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/menu.xml
           <?xml version="1.0" encoding="UTF-8"?>
           <openbox_menu xmlns="http://openbox.org/3.4/menu">
             <menu id="root-menu" label="DiveOS 5.3">
+              <item label="Next Wallpaper"><action name="Execute"><command>diveos-wallpaper-cycle</command></action></item>
+              <item label="Lock / Unlock Desktop Icons"><action name="Execute"><command>diveos-icon-lock</command></action></item>
+              <separator/>
+              <item label="DiveOS Start Menu"><action name="Execute"><command>diveos-launcher</command></action></item>
               <item label="DiveOS App Hub"><action name="Execute"><command>diveos-store</command></action></item>
               <item label="Task Manager"><action name="Execute"><command>diveos-taskmgr</command></action></item>
               <item label="DiveOS Settings"><action name="Execute"><command>diveos-settings</command></action></item>
@@ -665,6 +807,7 @@ jobs:
 
           launcher_padding = 6 2 10
           launcher_icon_size = 28
+          launcher_item_app = /usr/share/applications/diveos-launcher.desktop
           launcher_item_app = /usr/share/applications/pcmanfm.desktop
           launcher_item_app = /usr/share/applications/diveos-store.desktop
           launcher_item_app = /usr/share/applications/diveos-settings.desktop
@@ -691,8 +834,230 @@ jobs:
           clock_padding = 8 2
           EOF
 
-      - name: Stage DiveOS 5.3 apps (Clean Firefox, Task Manager, Custom Terminal, App Hub & Settings)
+      - name: Stage DiveOS 5.3 apps (Start Launcher, Firefox, Task Manager, Terminal, App Hub & Settings)
         run: |
+          # Sleek DiveOS Start / App Launcher Menu (Search + Pinned Grid + All Apps + Power Controls)
+          cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-launcher
+          #!/usr/bin/env python3
+          import glob, os, signal, subprocess, sys, tkinter as tk
+          from PIL import Image, ImageTk
+
+          PID_FILE = "/tmp/diveos-launcher.pid"
+          if os.path.exists(PID_FILE):
+              try:
+                  old_pid = int(open(PID_FILE).read().strip())
+                  if old_pid != os.getpid():
+                      os.kill(old_pid, signal.SIGTERM)
+                      os.remove(PID_FILE)
+                      sys.exit(0)
+              except Exception:
+                  pass
+          with open(PID_FILE, "w") as f:
+              f.write(str(os.getpid()))
+
+          BG_MAIN  = "#f4f9ff"
+          BG_CARD  = "#ffffff"
+          BG_TILE  = "#ebf4ff"
+          BORDER   = "#4aa8ff"
+          SUB_BDR  = "#cbe3ff"
+          BLUE_PRI = "#4aa8ff"
+          BLUE_HOV = "#2b93f5"
+          TEXT_PRI = "#0f2942"
+          TEXT_SUB = "#4b6b88"
+
+          PINNED = [
+              ("App Hub",      "diveos-store",         "/usr/share/diveos/icons/store.png"),
+              ("Settings",     "diveos-settings",      "/usr/share/diveos/icons/settings.png"),
+              ("Firefox",      "diveos-firefox",       "/usr/share/icons/hicolor/48x48/apps/firefox-esr.png"),
+              ("Files",        "pcmanfm",              "/usr/share/icons/Papirus/48x48/apps/system-file-manager.svg"),
+              ("Task Manager", "diveos-taskmgr",       "/usr/share/diveos/icons/taskmgr.png"),
+              ("Terminal",     "diveos-terminal",      "/usr/share/diveos/icons/terminal.png"),
+              ("Mobile Pad",   "diveos-mobile-toggle", "/usr/share/diveos/icons/mobile.png"),
+              ("Install .deb", "diveos-gdebi",         "/usr/share/diveos/icons/store.png"),
+          ]
+
+          def scan_installed_apps():
+              apps = {}
+              dirs = ["/usr/share/applications", os.path.expanduser("~/.local/share/applications")]
+              for d in dirs:
+                  for path in glob.glob(os.path.join(d, "*.desktop")):
+                      base = os.path.basename(path)
+                      if base in ("diveos-launcher.desktop", "diveos-wine.desktop"):
+                          continue
+                      name, exec_cmd, nodisp = None, None, False
+                      try:
+                          for line in open(path, errors="ignore"):
+                              s = line.strip()
+                              if s.startswith("Name=") and not name:
+                                  name = s.split("=", 1)[1]
+                              elif s.startswith("Exec=") and not exec_cmd:
+                                  raw = s.split("=", 1)[1]
+                                  for tok in ("%u", "%U", "%f", "%F", "%i", "%c", "%k"):
+                                      raw = raw.replace(tok, "")
+                                  exec_cmd = raw.strip()
+                              elif s in ("NoDisplay=true", "Hidden=true"):
+                                  nodisp = True
+                      except Exception:
+                          continue
+                      if name and exec_cmd and not nodisp:
+                          apps[name] = exec_cmd
+              return sorted(apps.items(), key=lambda x: x[0].lower())
+
+          class DiveOSStartMenu(tk.Tk):
+              def __init__(self):
+                  super().__init__()
+                  self.overrideredirect(True)
+                  self.attributes("-topmost", True)
+                  self.configure(bg=BORDER)
+
+                  sw = self.winfo_screenwidth()
+                  sh = self.winfo_screenheight()
+                  w, h = 540, 560
+                  x = max(16, int(sw * 0.10))
+                  y = max(16, sh - h - 68)
+                  self.geometry(f"{w}x{h}+{x}+{y}")
+
+                  self.icons = {}
+                  self.all_apps = scan_installed_apps()
+                  self.filtered_apps = list(self.all_apps)
+
+                  outer = tk.Frame(self, bg=BG_MAIN, padx=16, pady=14)
+                  outer.pack(fill="both", expand=True, padx=2, pady=2)
+
+                  hdr = tk.Frame(outer, bg=BLUE_PRI, padx=14, pady=10)
+                  hdr.pack(fill="x", pady=(0, 10))
+                  tk.Label(hdr, text="DiveOS 5.3", fg="#ffffff", bg=BLUE_PRI, font=("Sans", 13, "bold")).pack(side="left")
+                  tk.Label(hdr, text="Start & App Launcher", fg="#e6f3ff", bg=BLUE_PRI, font=("Sans", 9)).pack(side="left", padx=(8, 0))
+                  tk.Button(
+                      hdr, text="✕", command=self.close_menu,
+                      bg="#2b93f5", fg="#ffffff", activebackground="#ef4444", activeforeground="#ffffff",
+                      relief="flat", padx=8, pady=1, font=("Sans", 9, "bold"), cursor="hand2"
+                  ).pack(side="right")
+
+                  s_card = tk.Frame(outer, bg=BG_CARD, highlightbackground=BLUE_PRI, highlightthickness=2, padx=10, pady=6)
+                  s_card.pack(fill="x", pady=(0, 12))
+                  tk.Label(s_card, text="Search:", fg=BLUE_PRI, bg=BG_CARD, font=("Sans", 10, "bold")).pack(side="left")
+                  self.search_var = tk.StringVar()
+                  self.search_var.trace_add("write", lambda *_: self.update_filter())
+                  self.search_entry = tk.Entry(
+                      s_card, textvariable=self.search_var, bg=BG_CARD, fg=TEXT_PRI,
+                      insertbackground=BLUE_PRI, relief="flat", font=("Sans", 11)
+                  )
+                  self.search_entry.pack(side="left", fill="x", expand=True, padx=8)
+                  self.search_entry.bind("<Return>", self.launch_top_match)
+
+                  self.pinned_lbl = tk.Label(outer, text="Pinned Apps", fg=TEXT_PRI, bg=BG_MAIN, font=("Sans", 10, "bold"))
+                  self.pinned_lbl.pack(anchor="w", pady=(0, 5))
+
+                  self.pinned_box = tk.Frame(outer, bg=BG_CARD, highlightbackground=SUB_BDR, highlightthickness=1, padx=8, pady=8)
+                  self.pinned_box.pack(fill="x", pady=(0, 10))
+                  for col in range(4):
+                      self.pinned_box.columnconfigure(col, weight=1)
+
+                  for idx, (label, cmd, icon_path) in enumerate(PINNED):
+                      r, c = divmod(idx, 4)
+                      img = self.load_icon(icon_path, 30)
+                      tile = tk.Frame(self.pinned_box, bg=BG_TILE, highlightbackground=SUB_BDR, highlightthickness=1, cursor="hand2")
+                      tile.grid(row=r, column=c, padx=4, pady=4, sticky="nsew")
+                      if img:
+                          lbl_i = tk.Label(tile, image=img, bg=BG_TILE, cursor="hand2")
+                          lbl_i.pack(pady=(7, 2))
+                          lbl_i.bind("<Button-1>", lambda _e, command=cmd: self.run_app(command))
+                      else:
+                          lbl_b = tk.Label(tile, text=label[:2].upper(), bg=BLUE_PRI, fg="#ffffff", font=("Sans", 10, "bold"), width=3, pady=4, cursor="hand2")
+                          lbl_b.pack(pady=(7, 2))
+                          lbl_b.bind("<Button-1>", lambda _e, command=cmd: self.run_app(command))
+                      lbl_t = tk.Label(tile, text=label, fg=TEXT_PRI, bg=BG_TILE, font=("Sans", 8, "bold"), cursor="hand2")
+                      lbl_t.pack(pady=(0, 7))
+                      tile.bind("<Button-1>", lambda _e, command=cmd: self.run_app(command))
+                      lbl_t.bind("<Button-1>", lambda _e, command=cmd: self.run_app(command))
+
+                  tk.Label(outer, text="All Applications", fg=TEXT_PRI, bg=BG_MAIN, font=("Sans", 10, "bold")).pack(anchor="w", pady=(0, 4))
+                  list_wrap = tk.Frame(outer, bg=BG_CARD, highlightbackground=SUB_BDR, highlightthickness=1)
+                  list_wrap.pack(fill="both", expand=True, pady=(0, 10))
+
+                  self.listbox = tk.Listbox(
+                      list_wrap, bg=BG_CARD, fg=TEXT_PRI, selectbackground=BLUE_PRI, selectforeground="#ffffff",
+                      relief="flat", highlightthickness=0, font=("Sans", 10), activestyle="none"
+                  )
+                  sb = tk.Scrollbar(list_wrap, orient="vertical", command=self.listbox.yview)
+                  self.listbox.configure(yscrollcommand=sb.set)
+                  self.listbox.pack(side="left", fill="both", expand=True, padx=6, pady=4)
+                  sb.pack(side="right", fill="y")
+                  self.listbox.bind("<Double-Button-1>", self.launch_selected_list)
+                  self.listbox.bind("<Return>", self.launch_selected_list)
+
+                  pwr = tk.Frame(outer, bg=BG_TILE, highlightbackground=SUB_BDR, highlightthickness=1, padx=12, pady=8)
+                  pwr.pack(fill="x")
+                  tk.Label(pwr, text="user@diveos", fg=TEXT_PRI, bg=BG_TILE, font=("Sans", 9, "bold")).pack(side="left")
+
+                  tk.Button(
+                      pwr, text="Shut Down", command=lambda: self.run_app("sudo poweroff"),
+                      bg="#ef4444", fg="#ffffff", activebackground="#dc2626",
+                      relief="flat", padx=11, pady=4, font=("Sans", 8, "bold"), cursor="hand2"
+                  ).pack(side="right", padx=(5, 0))
+                  tk.Button(
+                      pwr, text="Reboot", command=lambda: self.run_app("sudo reboot"),
+                      bg=BLUE_PRI, fg="#ffffff", activebackground=BLUE_HOV,
+                      relief="flat", padx=11, pady=4, font=("Sans", 8, "bold"), cursor="hand2"
+                  ).pack(side="right", padx=(5, 0))
+                  tk.Button(
+                      pwr, text="Reload UI", command=lambda: self.run_app("openbox --reconfigure"),
+                      bg="#ffffff", fg=TEXT_PRI, activebackground="#dcecff",
+                      relief="flat", padx=10, pady=4, font=("Sans", 8, "bold"), cursor="hand2"
+                  ).pack(side="right")
+
+                  self.update_filter()
+                  self.bind("<Escape>", lambda _e: self.close_menu())
+                  self.after(60, self.search_entry.focus_force)
+
+              def load_icon(self, path, size):
+                  if not path or not path.lower().endswith(".png") or not os.path.exists(path):
+                      return None
+                  try:
+                      im = Image.open(path).convert("RGBA").resize((size, size), Image.LANCZOS)
+                      ph = ImageTk.PhotoImage(im)
+                      self.icons[path] = ph
+                      return ph
+                  except Exception:
+                      return None
+
+              def update_filter(self):
+                  q = self.search_var.get().strip().lower()
+                  self.listbox.delete(0, "end")
+                  self.filtered_apps = []
+                  for name, cmd in self.all_apps:
+                      if not q or q in name.lower() or q in cmd.lower():
+                          self.filtered_apps.append((name, cmd))
+                          self.listbox.insert("end", f"  {name}")
+                  if self.filtered_apps:
+                      self.listbox.selection_set(0)
+
+              def launch_top_match(self, _e=None):
+                  if self.filtered_apps:
+                      self.run_app(self.filtered_apps[0][1])
+
+              def launch_selected_list(self, _e=None):
+                  sel = self.listbox.curselection()
+                  if sel and sel[0] < len(self.filtered_apps):
+                      self.run_app(self.filtered_apps[sel[0]][1])
+
+              def run_app(self, cmd):
+                  subprocess.Popen(cmd, shell=True, start_new_session=True)
+                  self.close_menu()
+
+              def close_menu(self):
+                  try:
+                      if os.path.exists(PID_FILE):
+                          os.remove(PID_FILE)
+                  except Exception:
+                      pass
+                  self.destroy()
+
+          DiveOSStartMenu().mainloop()
+          EOF
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-launcher
+
           # Clean Firefox Launcher (No MOZ_DISABLE_CONTENT_SANDBOX warning banner + fast RAM profile)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-firefox
           #!/bin/bash
@@ -740,7 +1105,7 @@ jobs:
           ln -sf /usr/local/bin/diveos-firefox diveos-stage/config/includes.chroot/usr/local/bin/firefox-esr
           ln -sf /usr/local/bin/diveos-firefox diveos-stage/config/includes.chroot/usr/local/bin/firefox
 
-          # NEW PREINSTALLED APP 1: Windows-Style DiveOS Task Manager
+          # Windows-Style DiveOS Task Manager
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-taskmgr
           #!/usr/bin/env python3
           import os, signal, subprocess, time, tkinter as tk
@@ -968,7 +1333,7 @@ jobs:
                   tk.Label(self.content, text="Startup Services", fg=TEXT_PRI, bg=BG_MAIN, font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 8))
                   items = [
                       ("DiveOS Compositor (Picom)", "Rounded corners & smooth window animations", lambda: subprocess.Popen(["diveos-glass-engine"])),
-                      ("Desktop App Grid Sync", "Places newly installed apps in top-left desktop grid", lambda: subprocess.Popen(["diveos-desktop-sync"])),
+                      ("Desktop App Grid Sync", "Places newly installed apps & enforces icon lock", lambda: subprocess.Popen(["diveos-desktop-sync"])),
                       ("Mobile Touch Buttons", "Floating on-screen controls for touch / mobile streaming", lambda: subprocess.Popen(["diveos-mobile-toggle"])),
                   ]
                   for title, desc, fn in items:
@@ -1002,7 +1367,7 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-taskmgr
 
-          # NEW PREINSTALLED APP 2: Custom Modern DiveOS Terminal (Matches #4aa8ff UI!)
+          # Custom Modern DiveOS Terminal (Matches #4aa8ff UI)
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/local/bin/diveos-terminal
           #!/usr/bin/env python3
           import fcntl, os, pty, re, select, struct, subprocess, sys, termios, threading, tkinter as tk
@@ -1477,6 +1842,7 @@ jobs:
           strut_policy = follow_size
           launcher_padding = 6 2 10
           launcher_icon_size = 28
+          launcher_item_app = /usr/share/applications/diveos-launcher.desktop
           launcher_item_app = /usr/share/applications/pcmanfm.desktop
           launcher_item_app = /usr/share/applications/diveos-store.desktop
           launcher_item_app = /usr/share/applications/diveos-settings.desktop
@@ -1590,16 +1956,23 @@ jobs:
                             bg=p["acc"], fg="#ffffff", relief="flat", padx=14, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(anchor="w")
 
               def set_wallpaper(self, path):
+                  os.makedirs(CFG_DIR, exist_ok=True)
+                  with open(os.path.join(CFG_DIR, "current_wallpaper"), "w") as f:
+                      f.write(path + "\n")
                   subprocess.Popen(["pcmanfm", "--profile", "diveos", "--set-wallpaper", path])
                   subprocess.Popen(["feh", "--bg-scale", path])
+
+              def toggle_icon_lock_ui(self):
+                  subprocess.run(["diveos-icon-lock"], check=False)
+                  self.after(350, self.show_wallpapers_glass)
 
               def show_wallpapers_glass(self):
                   self.clear("Wallpapers & Effects")
                   p = self.palette()
-                  tk.Label(self.content, text="Wallpapers & Smooth Window Effects", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 8))
+                  tk.Label(self.content, text="Wallpapers, Icons & Window Effects", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 8))
 
                   c1, p = self.card()
-                  tk.Label(c1, text="8. Desktop Wallpapers", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  tk.Label(c1, text="8. Desktop Wallpapers & Quick Actions", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
                   wp_row = tk.Frame(c1, bg=p["card"]); wp_row.pack(anchor="w")
                   for name in ["diveblue.png", "sonoma.png", "bloom.png", "ocean.png", "midnight.png", "aurora.png"]:
                       path = f"/usr/share/diveos/wallpapers/{name}"
@@ -1607,8 +1980,19 @@ jobs:
                                 command=lambda wp=path: self.set_wallpaper(wp),
                                 bg=p["side"], fg=p["text"], activebackground=p["acc"], activeforeground="#ffffff",
                                 relief="flat", padx=10, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 6))
-                  tk.Button(c1, text="Browse Custom Wallpaper Image...", command=self.pick_wallpaper,
-                            bg=p["acc"], fg="#ffffff", relief="flat", padx=14, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(anchor="w", pady=(10, 0))
+
+                  act_row = tk.Frame(c1, bg=p["card"]); act_row.pack(anchor="w", pady=(10, 0))
+                  tk.Button(act_row, text="Cycle Next Wallpaper", command=lambda: subprocess.Popen(["diveos-wallpaper-cycle"]),
+                            bg=p["acc"], fg="#ffffff", relief="flat", padx=12, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
+                  tk.Button(act_row, text="Browse Custom Image...", command=self.pick_wallpaper,
+                            bg=p["side"], fg=p["text"], relief="flat", padx=12, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
+
+                  lock_file = os.path.join(CFG_DIR, "icons_locked")
+                  locked = os.path.exists(lock_file) and open(lock_file).read().strip() == "1"
+                  lock_lbl = "Desktop Icons: Locked (Click to Unlock)" if locked else "Desktop Icons: Unlocked (Click to Lock)"
+                  tk.Button(act_row, text=lock_lbl, command=self.toggle_icon_lock_ui,
+                            bg="#f59e0b" if locked else p["side"], fg="#ffffff" if locked else p["text"],
+                            relief="flat", padx=12, pady=7, font=("Sans", 9, "bold"), cursor="hand2").pack(side="left")
 
                   c3, p = self.card()
                   tk.Label(c3, text="9. Background Window Opacity & Animations", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w")
@@ -1963,6 +2347,15 @@ jobs:
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-store
 
           # Desktop Launchers & MIME Associations
+          cat << "EOF" > diveos-stage/config/includes.chroot/usr/share/applications/diveos-launcher.desktop
+          [Desktop Entry]
+          Name=Start Menu
+          Exec=diveos-launcher
+          Icon=/usr/share/diveos/icons/start.png
+          Type=Application
+          Categories=System;
+          EOF
+
           cat << "EOF" > diveos-stage/config/includes.chroot/usr/share/applications/diveos-settings.desktop
           [Desktop Entry]
           Name=DiveOS Settings
