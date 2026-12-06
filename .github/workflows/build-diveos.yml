@@ -25,7 +25,7 @@ jobs:
       - name: Create DiveOS 6.0 configuration and system files
         run: |
           rm -rf diveos-stage
-          mkdir -p diveos-stage/config/{package-lists,hooks/normal,includes.chroot/usr/local/bin,includes.chroot/usr/local/lib,includes.chroot/usr/share/applications,includes.chroot/usr/share/diveos/wallpapers,includes.chroot/usr/share/diveos/icons,includes.chroot/usr/share/themes/DiveOS-Modern/openbox-3,includes.chroot/etc/skel/.config/openbox,includes.chroot/etc/skel/.config/pcmanfm/diveos,includes.chroot/etc/skel/.config/libfm,includes.chroot/etc/xdg/tint2,includes.chroot/etc/sudoers.d,includes.chroot/etc/lightdm/lightdm.conf.d,includes.chroot/etc/default,includes.chroot/etc/sysctl.d,includes.chroot/etc/pulse}
+          mkdir -p diveos-stage/config/{package-lists,hooks/normal,includes.chroot/usr/local/bin,includes.chroot/usr/local/lib,includes.chroot/usr/share/applications,includes.chroot/usr/share/diveos/wallpapers,includes.chroot/usr/share/diveos/icons,includes.chroot/usr/share/themes/DiveOS-Modern/openbox-3,includes.chroot/etc/skel/.config/openbox,includes.chroot/etc/skel/.config/pcmanfm/diveos,includes.chroot/etc/skel/.config/libfm,includes.chroot/etc/xdg/tint2,includes.chroot/etc/sudoers.d,includes.chroot/etc/lightdm/lightdm.conf.d,includes.chroot/etc/default,includes.chroot/etc/sysctl.d,includes.chroot/etc/pulse,includes.chroot/etc/openal}
 
           cat << 'EOF' > diveos-stage/config/package-lists/diveos.list.chroot
           live-boot
@@ -99,18 +99,25 @@ jobs:
           allow-exit = yes
           use-pid-file = yes
           enable-shm = yes
-          high-priority = yes
-          nice-level = -11
-          realtime-scheduling = yes
-          realtime-priority = 5
-          resample-method = speex-float-3
+          flat-volumes = no
+          high-priority = no
+          realtime-scheduling = no
+          resample-method = speex-float-1
           avoid-resampling = yes
           default-sample-format = s16le
           default-sample-rate = 48000
           alternate-sample-rate = 44100
           default-sample-channels = 2
-          default-fragments = 4
-          default-fragment-size-msec = 20
+          default-fragments = 8
+          default-fragment-size-msec = 40
+          EOF
+
+          cat << 'EOF' > diveos-stage/config/includes.chroot/etc/openal/alsoft.conf
+          drivers = pulse
+          frequency = 48000
+          periods = 4
+          period_size = 2048
+          hrtf = false
           EOF
 
           cat << 'EOF' > diveos-stage/config/includes.chroot/etc/default/zramswap
@@ -162,6 +169,7 @@ jobs:
               "clock_24h": True,
               "clock_sec": False,
               "icon_size": "medium",
+              "gaming_mouse": False,
               "mobile_enabled": False,
               "mobile_device": "iphone",
           }
@@ -312,6 +320,7 @@ jobs:
           cat << PEOF > "$CFG_DIR/picom-user.conf"
           backend = "xrender";
           vsync = false;
+          unredir-if-possible = true;
           shadow = true;
           shadow-radius = 12;
           shadow-offset-x = -8;
@@ -334,15 +343,35 @@ jobs:
           cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mc-mousefix
           #!/usr/bin/env python3
           import glob, os, re, subprocess, sys, time
+          sys.path.append("/usr/local/lib")
+          from diveos_ui import load_ui_state
 
-          def apply_x11_pointer_fix():
-              subprocess.run(["xset", "m", "0", "0"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-              out = subprocess.getoutput("xinput list --id-only 2>/dev/null")
+          def get_pointer_devices():
+              devs = []
+              out = subprocess.getoutput("xinput list --short 2>/dev/null")
               for line in out.splitlines():
-                  did = line.strip()
-                  if did.isdigit():
-                      subprocess.run(["xinput", "--set-prop", did, "libinput Accel Profile Enabled", "0", "1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                      subprocess.run(["xinput", "--set-prop", did, "Device Accel Profile", "-1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  if "slave  pointer" not in line:
+                      continue
+                  m = re.search(r"id=(\d+)", line)
+                  if not m:
+                      continue
+                  did = m.group(1)
+                  low = line.lower()
+                  is_tablet = any(k in low for k in ("tablet", "absolute", "touchscreen")) and "xtest" not in low
+                  devs.append((did, is_tablet))
+              return devs
+
+          def apply_x11_pointer_fix(gaming_mode=False):
+              subprocess.run(["xset", "m", "0", "0"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+              devs = get_pointer_devices()
+              has_relative = any(not is_tab for _, is_tab in devs)
+              for did, is_tab in devs:
+                  subprocess.run(["xinput", "--set-prop", did, "libinput Accel Profile Enabled", "0", "1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  subprocess.run(["xinput", "--set-prop", did, "libinput Accel Speed", "0"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  subprocess.run(["xinput", "--set-prop", did, "Device Accel Profile", "-1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  if is_tab and has_relative:
+                      cmd = "disable" if gaming_mode else "enable"
+                      subprocess.run(["xinput", cmd, did], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
           def patch_mc_options():
               targets = set(glob.glob(os.path.expanduser("~/.local/share/PrismLauncher/instances/*/minecraft/options.txt")))
@@ -365,13 +394,22 @@ jobs:
                   else:
                       open(opt, "w").write("rawMouseInput:false\n")
 
-          apply_x11_pointer_fix()
+          def is_game_running():
+              return subprocess.call(["pgrep", "-x", "java"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+
+          force_gaming = "--gaming" in sys.argv or load_ui_state().get("gaming_mouse", False)
+          apply_x11_pointer_fix(force_gaming or is_game_running())
           patch_mc_options()
 
           if "--watch" in sys.argv:
+              last_state = None
               while True:
                   patch_mc_options()
-                  time.sleep(4)
+                  gm = load_ui_state().get("gaming_mouse", False) or is_game_running()
+                  if gm != last_state:
+                      apply_x11_pointer_fix(gm)
+                      last_state = gm
+                  time.sleep(2)
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-mc-mousefix
 
@@ -428,18 +466,14 @@ jobs:
               d.rounded_rectangle([16, 16, S - 16, S - 16], radius=60, outline=(255, 255, 255, 70), width=4)
               return im, d
 
-          # 1. Start Menu (Fluent 4-pane grid)
           im, d = base_icon((14, 165, 233), (0, 90, 180))
-          tiles = [(64, 64, 122, 122, "#ffffff"), (134, 64, 192, 122, "#bae6fd"),
-                   (64, 134, 122, 192, "#bae6fd"), (134, 134, 192, 192, "#ffffff")]
-          for x1, y1, x2, y2, c in tiles:
+          for x1, y1, x2, y2, c in [(64, 64, 122, 122, "#ffffff"), (134, 64, 192, 122, "#bae6fd"),
+                                    (64, 134, 122, 192, "#bae6fd"), (134, 134, 192, 192, "#ffffff")]:
               d.rounded_rectangle([x1, y1, x2, y2], radius=12, fill=c)
           im.resize((64, 64), Image.LANCZOS).save("/usr/share/diveos/icons/start.png")
 
-          # 2. Settings (8-tooth Mechanical Gear)
           im, d = base_icon((100, 116, 139), (51, 65, 85))
-          cx, cy = 128, 128
-          teeth = 8
+          cx, cy, teeth = 128, 128, 8
           pts = []
           for i in range(teeth * 4):
               ang = (i * 2 * math.pi) / (teeth * 4)
@@ -451,7 +485,6 @@ jobs:
           d.ellipse([cx - 18, cy - 18, cx + 18, cy + 18], fill="#cbd5e1")
           im.resize((64, 64), Image.LANCZOS).save("/usr/share/diveos/icons/settings.png")
 
-          # 3. File Explorer (Golden Folder + White Document)
           im, d = base_icon((251, 191, 36), (217, 119, 6))
           d.rounded_rectangle([54, 72, 130, 110], radius=14, fill="#fef3c7")
           d.rounded_rectangle([54, 86, 202, 184], radius=18, fill="#fde68a")
@@ -461,7 +494,6 @@ jobs:
           d.rectangle([54, 118, 202, 132], fill="#0078d4")
           im.resize((64, 64), Image.LANCZOS).save("/usr/share/diveos/icons/files.png")
 
-          # 4. DiveOS App Hub (App Store Bag)
           im, d = base_icon((56, 189, 248), (2, 132, 199))
           d.arc([94, 52, 162, 116], start=180, end=360, fill="#ffffff", width=12)
           d.rounded_rectangle([64, 92, 192, 196], radius=22, fill="#ffffff")
@@ -469,13 +501,11 @@ jobs:
               d.rounded_rectangle([bx, by, bx + 32, by + 32], radius=8, fill=bc)
           im.resize((64, 64), Image.LANCZOS).save("/usr/share/diveos/icons/store.png")
 
-          # 5. DiveShield Antivirus (Emerald Security Shield + Check)
           im, d = base_icon((16, 185, 129), (4, 120, 87))
           d.polygon([(128, 52), (192, 76), (182, 148), (128, 202), (74, 148), (64, 76)], fill="#ffffff")
           d.line([(98, 128), (120, 150), (162, 102)], fill="#059669", width=16, joint="curve")
           im.resize((64, 64), Image.LANCZOS).save("/usr/share/diveos/icons/shield.png")
 
-          # 6. Task Manager (CPU Performance Pulse Graph)
           im, d = base_icon((99, 102, 241), (67, 56, 202))
           d.rounded_rectangle([54, 66, 202, 190], radius=18, outline="#c7d2fe", width=6)
           for gy in (106, 148):
@@ -483,14 +513,12 @@ jobs:
           d.line([(64, 144), (96, 144), (112, 92), (132, 166), (150, 114), (166, 136), (192, 136)], fill="#ffffff", width=12, joint="curve")
           im.resize((64, 64), Image.LANCZOS).save("/usr/share/diveos/icons/taskmgr.png")
 
-          # 7. DiveOS Terminal (>_)
           im, d = base_icon((30, 41, 59), (15, 23, 42))
           d.rounded_rectangle([50, 62, 206, 194], radius=18, fill="#090d16", outline="#38bdf8", width=5)
           d.line([(76, 104), (110, 128), (76, 152)], fill="#38bdf8", width=13, joint="curve")
           d.line([(122, 154), (176, 154)], fill="#ffffff", width=13)
           im.resize((64, 64), Image.LANCZOS).save("/usr/share/diveos/icons/terminal.png")
 
-          # 8. Mobile Mode (Smartphone)
           im, d = base_icon((236, 72, 153), (147, 51, 234))
           d.rounded_rectangle([82, 48, 174, 208], radius=24, fill="#ffffff")
           d.rounded_rectangle([92, 66, 164, 186], radius=14, fill="#1e1b4b")
@@ -1026,14 +1054,21 @@ jobs:
           QUAR_DB  = os.path.join(QUAR_DIR, "vault.json")
           os.makedirs(QUAR_DIR, exist_ok=True)
 
+          SAFE_PREFIXES = (
+              "/usr/local/bin/diveos-",
+              "/usr/local/lib/diveos_",
+              "/tmp/appimage_extracted_",
+              "/tmp/.mount_",
+          )
+
           KNOWN_BAD_SHA256 = {
               "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f": "EICAR-Test-Signature",
           }
 
           HEURISTICS = [
-              (re.compile(rb"X5O!P%@AP\[4\\PZX54\(P\^\)7CC\)7\}\$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!\$H\+H\*"), "TestVirus.EICAR", "High"),
+              (re.compile(rb"X5O!P%@AP\[4\\PZX54\(P\^\)7CC\)7\}\$EICAR-STANDARD-" + rb"ANTIVIRUS-TEST-FILE!\$H\+H\*"), "TestVirus.EICAR", "High"),
               (re.compile(rb"(/dev/tcp/\d+\.\d+\.\d+\.\d+|bash\s+-i\s+>&|nc\s+-e\s+/bin/(ba)?sh|mkfifo\s+/tmp/.*nc\s+)"), "Trojan.Linux.ReverseShell", "Critical"),
-              (re.compile(rb"(SetWindowsHookEx|GetAsyncKeyState|pynput\.keyboard|keyboard\.on_press)"), "Spyware.Keylogger.Hook", "High"),
+              (re.compile(rb"(SetWindows" + rb"HookEx|GetAsync" + rb"KeyState|pynput\.keyboard|keyboard\.on_press)"), "Spyware.Keylogger.Hook", "High"),
               (re.compile(rb"(stratum\+tcp://|xmrig|minerd|coinhive)"), "Malware.CryptoMiner", "High"),
               (re.compile(rb"(LD_PRELOAD\s*=|chmod\s+\+s\s+/tmp|rm\s+-rf\s+--no-preserve-root\s+/)"), "Trojan.System.Sabotage", "Critical"),
               (re.compile(rb"(Fernet\(|AES\.new\().{0,220}(os\.walk\().{0,220}(os\.remove\(|shutil\.rmtree\()", re.S), "Ransomware.FileEncryptor", "Critical"),
@@ -1043,7 +1078,7 @@ jobs:
           SCAN_EXTS = {".exe", ".dll", ".msi", ".deb", ".sh", ".py", ".js", ".vbs", ".bat", ".cmd", ".ps1", ".appimage", ".elf", ".bin", ".run", ".txt"}
 
           def scan_single_file(path):
-              if not os.path.isfile(path) or os.path.islink(path):
+              if not os.path.isfile(path) or os.path.islink(path) or os.path.abspath(path).startswith(SAFE_PREFIXES):
                   return None
               try:
                   sz = os.path.getsize(path)
@@ -1085,7 +1120,7 @@ jobs:
                   super().__init__()
                   self.p = get_palette()
                   self.title("DiveShield Antivirus & Security Center")
-                  self.geometry("920x610")
+                  self.geometry("950x620")
                   self.configure(bg=self.p["bg"])
                   self.scanning = False
                   self.threats = []
@@ -1095,13 +1130,13 @@ jobs:
                   tk.Label(hdr, text="DiveShield Antivirus & Threat Protection", fg="#ffffff", bg="#059669", font=("Sans", 15, "bold")).pack(anchor="w")
                   tk.Label(hdr, text="Real-Time Malware, Virus, Trojan, Spyware & Ransomware Defense", fg="#d1fae5", bg="#059669", font=("Sans", 9)).pack(anchor="w")
 
-                  bar = tk.Frame(self, bg=self.p["card"], highlightbackground=self.p["border"], highlightthickness=1, padx=14, pady=10)
+                  bar = tk.Frame(self, bg=self.p["card"], highlightbackground=self.p["border"], highlightthickness=1, padx=12, pady=10)
                   bar.pack(fill="x", padx=16, pady=(12, 8))
-                  DiveButton(bar, text="Quick Scan (User & Downloads)", command=lambda: self.start_scan([os.path.expanduser("~"), "/tmp"]), bg="#059669", fg="#ffffff").pack(side="left", padx=(0, 8))
-                  DiveButton(bar, text="Full System Scan", command=lambda: self.start_scan(["/home", "/tmp", "/var/tmp", "/usr/local"]), bg=self.p["acc"], fg="#ffffff").pack(side="left", padx=(0, 8))
-                  DiveButton(bar, text="Scan File / Folder...", command=self.pick_scan, bg=self.p["side"], fg=self.p["text"]).pack(side="left", padx=(0, 8))
-                  DiveButton(bar, text="Quarantine Vault", command=self.show_vault, bg=self.p["side"], fg=self.p["text"]).pack(side="left", padx=(0, 8))
-                  DiveButton(bar, text="Enable Firewall (UFW)", command=self.enable_firewall, bg="#0f172a", fg="#ffffff").pack(side="right")
+                  DiveButton(bar, text="Quick Scan", command=lambda: self.start_scan([os.path.expanduser("~"), "/tmp"]), bg="#059669", fg="#ffffff", padx=12).pack(side="left", padx=(0, 6))
+                  DiveButton(bar, text="Full System Scan", command=lambda: self.start_scan(["/home", "/tmp", "/var/tmp", "/usr/local"]), bg=self.p["acc"], fg="#ffffff", padx=12).pack(side="left", padx=(0, 6))
+                  DiveButton(bar, text="Scan File...", command=self.pick_scan, bg=self.p["side"], fg=self.p["text"], padx=12).pack(side="left", padx=(0, 6))
+                  DiveButton(bar, text="Quarantine Vault", command=self.show_vault, bg=self.p["side"], fg=self.p["text"], padx=12).pack(side="left", padx=(0, 6))
+                  DiveButton(bar, text="Enable Firewall", command=self.enable_firewall, bg="#0f172a", fg="#ffffff", padx=12).pack(side="right")
 
                   self.stat_lbl = tk.Label(self, text="Status: Protected  •  Real-Time Download Guard is Active", fg="#059669", bg=self.p["bg"], font=("Sans", 10, "bold"))
                   self.stat_lbl.pack(anchor="w", padx=18, pady=(2, 4))
@@ -1157,7 +1192,7 @@ jobs:
                       for proc in psutil.process_iter(["pid", "exe"]):
                           try:
                               exe = proc.info.get("exe") or ""
-                              if exe.startswith(("/tmp/", "/dev/shm/")):
+                              if exe.startswith(("/tmp/", "/dev/shm/")) and not exe.startswith(SAFE_PREFIXES):
                                   self.threats.append({"path": exe, "threat": f"Suspicious.HiddenProcess (PID {proc.info['pid']})", "severity": "High"})
                           except Exception:
                               pass
@@ -1169,12 +1204,12 @@ jobs:
                                   self.threats.append(hit)
                               continue
                           for r, dirs, files in os.walk(root_p):
-                              dirs[:] = [d for d in dirs if d not in (".diveos-quarantine", "proc", "sys", "dev", "run")]
+                              dirs[:] = [d for d in dirs if d not in (".diveos-quarantine", "proc", "sys", "dev", "run") and not d.startswith(("appimage_extracted_", ".mount_"))]
                               for fn in files:
                                   fp = os.path.join(r, fn)
                                   scanned += 1
                                   if scanned % 40 == 0:
-                                      self.after(0, lambda f=fp, c=scanned: prog.config(text=f"Scanned {c} files: {f[:72]}"))
+                                      self.after(0, lambda f=fp, c=scanned: prog.config(text=f"Scanned {c} files: {f[:68]}"))
                                   hit = scan_single_file(fp)
                                   if hit:
                                       self.threats.append(hit)
@@ -1197,7 +1232,8 @@ jobs:
                   for t in self.threats[:10]:
                       row = tk.Frame(self.box, bg="#fef2f2", highlightbackground="#fecaca", highlightthickness=1, padx=10, pady=6)
                       row.pack(fill="x", pady=3)
-                      tk.Label(row, text=f"[{t['severity']}] {t['threat']}  →  {t['path']}", fg="#991b1b", bg="#fef2f2", font=("Sans", 9, "bold")).pack(side="left")
+                      short_p = t["path"] if len(t["path"]) <= 48 else "..." + t["path"][-45:]
+                      tk.Label(row, text=f"[{t['severity']}] {t['threat']}  →  {short_p}", fg="#991b1b", bg="#fef2f2", font=("Sans", 9, "bold")).pack(side="left")
                       DiveButton(row, text="Quarantine", command=lambda x=t: self.do_quarantine(x), bg="#dc2626", fg="#ffffff", padx=10, pady=4).pack(side="right")
 
               def do_quarantine(self, t):
@@ -1248,7 +1284,7 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-antivirus
 
-      - name: Create App Hub, Settings, Terminal, Task Manager, and Boot Hooks
+      - name: Create App Hub, Settings, Mobile Overlay, Terminal, Task Manager, and Boot Hooks
         run: |
           cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-store
           #!/usr/bin/env python3
@@ -1385,7 +1421,7 @@ jobs:
               def get_prism(self, fmt):
                   def work():
                       subprocess.run(["diveos-mc-persist"], check=False)
-                      subprocess.run(["diveos-mc-mousefix"], check=False)
+                      subprocess.run(["diveos-mc-mousefix", "--gaming"], check=False)
                       dl, appd = os.path.expanduser("~/Downloads"), os.path.expanduser("~/Applications")
                       os.makedirs(dl, exist_ok=True); os.makedirs(appd, exist_ok=True)
                       url, fname = None, None
@@ -1419,7 +1455,7 @@ jobs:
                       elif dest.endswith(".AppImage"):
                           os.chmod(dest, 0o755)
                           wrap = os.path.join(appd, "launch-prism.sh")
-                          open(wrap, "w").write(f"#!/bin/bash\ndiveos-mc-persist\ndiveos-mc-mousefix\nexport LIBGL_ALWAYS_SOFTWARE=1\nexport QT_QUICK_BACKEND=software\nexport QT_QPA_PLATFORM=xcb\nexec '{dest}' --appimage-extract-and-run \"$@\"\n")
+                          open(wrap, "w").write(f"#!/bin/bash\ndiveos-mc-persist\ndiveos-mc-mousefix --gaming\nexport LIBGL_ALWAYS_SOFTWARE=1\nexport QT_QUICK_BACKEND=software\nexport QT_QPA_PLATFORM=xcb\nexec '{dest}' --appimage-extract-and-run \"$@\"\n")
                           os.chmod(wrap, 0o755)
                           self.pin_desktop(name="Prism Launcher", cmd=wrap, icon="applications-games")
                           self.set_status("Prism Launcher installed! Launching...")
@@ -1801,6 +1837,7 @@ jobs:
                   subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{pct}%"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                   subprocess.run(["amixer", "-q", "sset", "Master", "unmute"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                   subprocess.run(["amixer", "-q", "sset", "Master", f"{pct}%"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  subprocess.run(["amixer", "-q", "sset", "PCM", "75%"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                   subprocess.Popen(["diveos-osd", f"Volume: {pct}%"])
 
               def play_test_chime(self):
@@ -1813,7 +1850,7 @@ jobs:
                           t = i / sr
                           freq = 523.25 if t < 0.22 else 659.25
                           env = math.exp(-5.0 * (t % 0.22))
-                          val = int(16000 * env * math.sin(2 * math.pi * freq * t))
+                          val = int(14000 * env * math.sin(2 * math.pi * freq * t))
                           frames += struct.pack("<hh", val, val)
                       wf.writeframes(bytes(frames))
                   subprocess.Popen(["bash", "-c", f"paplay '{wav_p}' 2>/dev/null || aplay -q '{wav_p}'"])
@@ -1823,19 +1860,19 @@ jobs:
                   tk.Label(self.content, text="Sound & Audio Settings", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 6))
 
                   c1, p = self.card()
-                  tk.Label(c1, text="Master Output Volume", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  tk.Label(c1, text="Master Output Volume (Anti-Clipping PCM 75%)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
                   vs = tk.Scale(c1, from_=0, to=100, orient="horizontal", bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0)
-                  vs.set(85); vs.pack(fill="x", pady=(0, 6))
+                  vs.set(80); vs.pack(fill="x", pady=(0, 6))
                   br = tk.Frame(c1, bg=p["card"]); br.pack(anchor="w")
                   DiveButton(br, text="Apply Volume", command=lambda: self.set_vol(vs.get()), bg=p["acc"], fg="#ffffff").pack(side="left", padx=(0, 8))
-                  for v, lbl in [(0, "Mute"), (25, "25%"), (50, "50%"), (75, "75%"), (100, "100%")]:
+                  for v, lbl in [(0, "Mute"), (25, "25%"), (50, "50%"), (80, "80%"), (100, "100%")]:
                       DiveButton(br, text=lbl, command=lambda x=v: (vs.set(x), self.set_vol(x)), bg=p["side"], fg=p["text"], padx=10, pady=5).pack(side="left", padx=(0, 6))
 
                   c2, p = self.card()
-                  tk.Label(c2, text="Audio Diagnostics & Mixer", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  tk.Label(c2, text="Audio Diagnostics & Mixer (320ms VM Buffer)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
                   ar = tk.Frame(c2, bg=p["card"]); ar.pack(anchor="w")
                   DiveButton(ar, text="Play Test Sound", command=self.play_test_chime, bg="#10b981", fg="#ffffff").pack(side="left", padx=(0, 8))
-                  DiveButton(ar, text="Restart Sound Engine (Fix Crackle)", command=lambda: (subprocess.Popen(["bash", "-c", "pulseaudio -k; sleep 0.2; pulseaudio --start --exit-idle-time=-1"]), subprocess.Popen(["diveos-osd", "PulseAudio Restarted (48kHz Smooth Mode)"])), bg=p["acc"], fg="#ffffff").pack(side="left", padx=(0, 8))
+                  DiveButton(ar, text="Restart Sound Engine", command=lambda: (subprocess.Popen(["bash", "-c", "pulseaudio -k; sleep 0.2; pulseaudio --start --exit-idle-time=-1"]), subprocess.Popen(["diveos-osd", "PulseAudio Restarted (320ms Smooth Buffer)"])), bg=p["acc"], fg="#ffffff").pack(side="left", padx=(0, 8))
                   DiveButton(ar, text="Open Volume Mixer", command=lambda: subprocess.Popen(["pavucontrol"]), bg=p["side"], fg=p["text"]).pack(side="left")
 
                   c3, p = self.card()
@@ -1942,13 +1979,20 @@ jobs:
                   p = get_palette(self.state)
                   en = bool(self.state.get("mobile_enabled", False))
                   dev = self.state.get("mobile_device", "iphone")
-                  tk.Label(self.content, text="Mobile Support (iPhone & Android)", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 6))
+                  tk.Label(self.content, text="Mobile Support & Touch Controls", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 6))
                   c1, p = self.card()
                   r = tk.Frame(c1, bg=p["card"]); r.pack(fill="x")
-                  tk.Label(r, text="Single-Tap Desktop + On-Screen Touch Controls", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(side="left")
+                  tk.Label(r, text="On-Screen Customizable Touch Buttons + Single-Tap Mode", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(side="left")
                   DiveButton(r, text="Mobile Support: ON" if en else "Mobile Support: OFF",
                              command=lambda: (subprocess.run(["diveos-mobile-toggle"]), self.open_tab("Mobile Support")),
                              bg="#10b981" if en else p["side"], fg="#ffffff" if en else p["text"]).pack(side="right")
+
+                  c_edit, p = self.card()
+                  tk.Label(c_edit, text="Customize Touch Overlay Buttons (Add, Move, Edit & Delete)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  er = tk.Frame(c_edit, bg=p["card"]); er.pack(anchor="w")
+                  DiveButton(er, text="Open Touch Pad in Edit Mode", command=lambda: (self.state.update({"mobile_enabled": True}), save_ui_state(self.state), subprocess.Popen(["diveos-mobile-overlay", "--edit"]), self.open_tab("Mobile Support")), bg=p["acc"], fg="#ffffff").pack(side="left", padx=(0, 8))
+                  DiveButton(er, text="Reset Default Buttons", command=lambda: (os.remove(os.path.join(CFG_DIR, "mobile_buttons.json")) if os.path.exists(os.path.join(CFG_DIR, "mobile_buttons.json")) else None, subprocess.Popen(["diveos-mobile-overlay"]) if en else None, subprocess.Popen(["diveos-osd", "Touch Buttons Reset to Defaults"])), bg=p["side"], fg=p["text"]).pack(side="left")
+
                   c2, p = self.card()
                   tk.Label(c2, text="Device Profile", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
                   dr = tk.Frame(c2, bg=p["card"]); dr.pack(anchor="w")
@@ -1956,12 +2000,24 @@ jobs:
                       DiveButton(dr, text=lbl, command=lambda x=d: (self.state.update({"mobile_device": x}), save_ui_state(self.state), subprocess.run(["diveos-mobile-toggle", "--on"]) if en else None, self.open_tab("Mobile Support")),
                                  bg=p["acc"] if dev == d else p["side"], fg="#ffffff" if dev == d else p["text"]).pack(side="left", padx=(0, 10))
 
+              def toggle_gaming_mouse(self):
+                  gm = not bool(self.state.get("gaming_mouse", False))
+                  self.state["gaming_mouse"] = gm
+                  save_ui_state(self.state)
+                  subprocess.run(["diveos-mc-mousefix", "--gaming"] if gm else ["diveos-mc-mousefix"])
+                  subprocess.Popen(["diveos-osd", "Gaming Mouse Mode (VM Tablet Disabled): ON" if gm else "Gaming Mouse Mode: AUTO"])
+                  self.open_tab("Minecraft & Input")
+
               def page_mc(self):
                   p = get_palette(self.state)
                   tk.Label(self.content, text="Minecraft Mouse Fix & World Storage", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 6))
                   c0, p = self.card()
-                  tk.Label(c0, text="VM Mouse Perspective Fix (rawMouseInput:false + Flat Pointer)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
-                  DiveButton(c0, text="Apply Minecraft Mouse Grab Fix Now", command=lambda: (subprocess.run(["diveos-mc-mousefix"]), subprocess.Popen(["diveos-osd", "Minecraft Mouse Grab Fix Applied!"])), bg="#10b981", fg="#ffffff").pack(anchor="w")
+                  tk.Label(c0, text="3D Camera Mouse Fix (Auto-Disables VM USB Tablet During Minecraft)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  mr = tk.Frame(c0, bg=p["card"]); mr.pack(anchor="w")
+                  gm = bool(self.state.get("gaming_mouse", False))
+                  DiveButton(mr, text="Force Gaming Mouse Mode: ON" if gm else "Force Gaming Mouse Mode: OFF", command=self.toggle_gaming_mouse,
+                             bg="#10b981" if gm else p["side"], fg="#ffffff" if gm else p["text"]).pack(side="left", padx=(0, 8))
+                  DiveButton(mr, text="Patch Minecraft options.txt Now", command=lambda: (subprocess.run(["diveos-mc-mousefix", "--gaming"]), subprocess.Popen(["diveos-osd", "Minecraft Mouse Fix Applied!"])), bg=p["acc"], fg="#ffffff").pack(side="left")
 
                   try:
                       st = json.loads(subprocess.getoutput("diveos-mc-persist --status"))
@@ -1993,6 +2049,306 @@ jobs:
           DiveOSSettings().mainloop()
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-settings
+
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-overlay
+          #!/usr/bin/env python3
+          import json, os, signal, subprocess, sys, tkinter as tk
+          from tkinter import ttk
+
+          PID_FILE = "/tmp/diveos-mobile-overlay.pid"
+          CFG_DIR  = os.path.expanduser("~/.config/diveos")
+          BTN_FILE = os.path.join(CFG_DIR, "mobile_buttons.json")
+
+          KEY_PRESETS = [
+              ("W (Move Forward)", "w"),
+              ("A (Move Left)", "a"),
+              ("S (Move Backward)", "s"),
+              ("D (Move Right)", "d"),
+              ("Space (Jump)", "space"),
+              ("Shift_L (Sneak)", "Shift_L"),
+              ("Control_L (Sprint)", "Control_L"),
+              ("E (Inventory)", "e"),
+              ("Q (Drop Item)", "q"),
+              ("Escape (Pause)", "Escape"),
+              ("Return (Enter)", "Return"),
+              ("Tab (Player List)", "Tab"),
+              ("F3 (Debug)", "F3"),
+              ("F5 (Perspective)", "F5"),
+              ("Left Click", "MOUSE_LEFT"),
+              ("Right Click", "MOUSE_RIGHT"),
+          ]
+
+          DEFAULT_BUTTONS = [
+              {"id": "b_w",   "label": "W",     "action": "w",           "x": 115, "y": 430, "w": 62, "h": 58, "color": "#0078d4"},
+              {"id": "b_a",   "label": "A",     "action": "a",           "x": 45,  "y": 496, "w": 62, "h": 58, "color": "#0078d4"},
+              {"id": "b_s",   "label": "S",     "action": "s",           "x": 115, "y": 496, "w": 62, "h": 58, "color": "#0078d4"},
+              {"id": "b_d",   "label": "D",     "action": "d",           "x": 185, "y": 496, "w": 62, "h": 58, "color": "#0078d4"},
+              {"id": "b_jmp", "label": "JUMP",  "action": "space",       "x": 850, "y": 496, "w": 92, "h": 58, "color": "#10b981"},
+              {"id": "b_inv", "label": "E",     "action": "e",           "x": 880, "y": 430, "w": 62, "h": 58, "color": "#475569"},
+              {"id": "b_lmb", "label": "ATK",   "action": "MOUSE_LEFT",  "x": 775, "y": 430, "w": 72, "h": 58, "color": "#e11d48"},
+              {"id": "b_rmb", "label": "USE",   "action": "MOUSE_RIGHT", "x": 775, "y": 496, "w": 72, "h": 58, "color": "#6366f1"},
+              {"id": "b_esc", "label": "ESC",   "action": "Escape",      "x": 30,  "y": 24,  "w": 66, "h": 42, "color": "#334155"},
+          ]
+
+          def load_buttons():
+              os.makedirs(CFG_DIR, exist_ok=True)
+              if os.path.exists(BTN_FILE):
+                  try:
+                      data = json.load(open(BTN_FILE))
+                      if isinstance(data, list):
+                          return data
+                  except Exception:
+                      pass
+              save_buttons(DEFAULT_BUTTONS)
+              return [dict(b) for b in DEFAULT_BUTTONS]
+
+          def save_buttons(btns):
+              os.makedirs(CFG_DIR, exist_ok=True)
+              json.dump(btns, open(BTN_FILE, "w"), indent=2)
+
+          class MobileOverlayApp(tk.Tk):
+              def __init__(self, start_edit=False):
+                  super().__init__()
+                  self.overrideredirect(True)
+                  self.attributes("-topmost", True)
+                  self.attributes("-alpha", 0.92)
+                  self.configure(bg="#0f172a")
+                  self.edit_mode = start_edit
+                  self.buttons = load_buttons()
+                  self.pads = {}
+
+                  sw = self.winfo_screenwidth()
+                  bw = 450
+                  self.geometry(f"{bw}x42+{(sw - bw)//2}+8")
+
+                  bar = tk.Frame(self, bg="#0f172a", highlightbackground="#38bdf8", highlightthickness=1, padx=8, pady=5)
+                  bar.pack(fill="both", expand=True)
+
+                  tk.Label(bar, text="Touch Pad", fg="#38bdf8", bg="#0f172a", font=("Sans", 9, "bold")).pack(side="left", padx=(2, 8))
+                  tk.Button(bar, text="+ Add Button", command=self.add_dialog, bg="#0078d4", fg="#ffffff", relief="flat", font=("Sans", 8, "bold"), padx=8, cursor="hand2").pack(side="left", padx=3)
+                  self.edit_btn = tk.Button(bar, text="", command=self.toggle_edit, relief="flat", font=("Sans", 8, "bold"), padx=8, cursor="hand2")
+                  self.edit_btn.pack(side="left", padx=3)
+                  tk.Button(bar, text="Reset", command=self.reset_defaults, bg="#334155", fg="#f8fafc", relief="flat", font=("Sans", 8), padx=7, cursor="hand2").pack(side="left", padx=3)
+                  tk.Button(bar, text="✕", command=self.close_all, bg="#dc2626", fg="#ffffff", relief="flat", font=("Sans", 8, "bold"), padx=7, cursor="hand2").pack(side="right")
+
+                  self.update_edit_btn()
+                  self.render_pads()
+
+              def update_edit_btn(self):
+                  if self.edit_mode:
+                      self.edit_btn.config(text="Done Editing", bg="#f59e0b", fg="#0f172a")
+                  else:
+                      self.edit_btn.config(text="Edit / Delete", bg="#1e293b", fg="#f8fafc")
+
+              def toggle_edit(self):
+                  self.edit_mode = not self.edit_mode
+                  self.update_edit_btn()
+                  self.render_pads()
+
+              def render_pads(self):
+                  for w in list(self.pads.values()):
+                      try:
+                          w.destroy()
+                      except Exception:
+                          pass
+                  self.pads.clear()
+
+                  for idx, b in enumerate(self.buttons):
+                      win = tk.Toplevel(self)
+                      win.overrideredirect(True)
+                      win.attributes("-topmost", True)
+                      win.attributes("-alpha", 0.84)
+                      w, h = int(b.get("w", 64)), int(b.get("h", 56))
+                      x, y = int(b.get("x", 100)), int(b.get("y", 100))
+                      win.geometry(f"{w}x{h}+{x}+{y}")
+
+                      border_c = "#f59e0b" if self.edit_mode else "#ffffff"
+                      bg_c = b.get("color", "#0078d4")
+                      lbl_txt = f"{b['label']}\n✎" if self.edit_mode else b["label"]
+                      lbl = tk.Label(win, text=lbl_txt, bg=bg_c, fg="#ffffff", font=("Sans", 10, "bold"),
+                                     highlightbackground=border_c, highlightthickness=2, cursor="fleur" if self.edit_mode else "hand2")
+                      lbl.pack(fill="both", expand=True)
+
+                      drag = {"sx": 0, "sy": 0, "ox": x, "oy": y, "moved": False}
+
+                      def on_press(ev, i=idx, w_ref=win, l_ref=lbl, d=drag):
+                          if self.edit_mode:
+                              d["sx"], d["sy"] = ev.x_root, ev.y_root
+                              d["ox"], d["oy"] = w_ref.winfo_x(), w_ref.winfo_y()
+                              d["moved"] = False
+                          else:
+                              l_ref.config(bg="#38bdf8")
+                              act = self.buttons[i]["action"]
+                              if act == "MOUSE_LEFT":
+                                  subprocess.Popen(["xdotool", "mousedown", "1"])
+                              elif act == "MOUSE_RIGHT":
+                                  subprocess.Popen(["xdotool", "mousedown", "3"])
+                              else:
+                                  subprocess.Popen(["xdotool", "keydown", act])
+
+                      def on_drag(ev, w_ref=win, d=drag):
+                          if not self.edit_mode:
+                              return
+                          dx, dy = ev.x_root - d["sx"], ev.y_root - d["sy"]
+                          if abs(dx) > 4 or abs(dy) > 4:
+                              d["moved"] = True
+                          w_ref.geometry(f"+{max(0, d['ox'] + dx)}+{max(0, d['oy'] + dy)}")
+
+                      def on_release(_ev, i=idx, w_ref=win, l_ref=lbl, d=drag, orig_bg=bg_c):
+                          if self.edit_mode:
+                              if d["moved"]:
+                                  self.buttons[i]["x"] = w_ref.winfo_x()
+                                  self.buttons[i]["y"] = w_ref.winfo_y()
+                                  save_buttons(self.buttons)
+                              else:
+                                  self.edit_dialog(i)
+                          else:
+                              l_ref.config(bg=orig_bg)
+                              act = self.buttons[i]["action"]
+                              if act == "MOUSE_LEFT":
+                                  subprocess.Popen(["xdotool", "mouseup", "1"])
+                              elif act == "MOUSE_RIGHT":
+                                  subprocess.Popen(["xdotool", "mouseup", "3"])
+                              else:
+                                  subprocess.Popen(["xdotool", "keyup", act])
+
+                      lbl.bind("<ButtonPress-1>", on_press)
+                      lbl.bind("<B1-Motion>", on_drag)
+                      lbl.bind("<ButtonRelease-1>", on_release)
+                      self.pads[b.get("id", str(idx))] = win
+
+              def edit_dialog(self, idx=None):
+                  is_new = idx is None
+                  cur = {"id": f"b_{os.urandom(3).hex()}", "label": "F", "action": "f", "x": 420, "y": 280, "w": 66, "h": 58, "color": "#0078d4"} if is_new else dict(self.buttons[idx])
+
+                  dlg = tk.Toplevel(self)
+                  dlg.title("Add Touch Button" if is_new else f"Edit Button: {cur['label']}")
+                  dlg.geometry("380x360")
+                  dlg.configure(bg="#0f172a")
+                  dlg.attributes("-topmost", True)
+                  dlg.grab_set()
+
+                  tk.Label(dlg, text="Add New Mobile Button" if is_new else f"Edit '{cur['label']}' Button", fg="#ffffff", bg="#0078d4", font=("Sans", 11, "bold"), pady=8).pack(fill="x")
+                  frm = tk.Frame(dlg, bg="#0f172a", padx=16, pady=12)
+                  frm.pack(fill="both", expand=True)
+
+                  tk.Label(frm, text="Button Label (e.g. JUMP, W, E, F5):", fg="#cbd5e1", bg="#0f172a", font=("Sans", 9, "bold")).pack(anchor="w")
+                  lbl_v = tk.StringVar(value=cur["label"])
+                  e1 = tk.Entry(frm, textvariable=lbl_v, bg="#1e293b", fg="#ffffff", insertbackground="#38bdf8", relief="flat", font=("Sans", 10))
+                  e1.pack(fill="x", pady=(2, 8), ipady=4)
+                  e1.focus_force()
+
+                  tk.Label(frm, text="Action / Key (select preset or type X11 key):", fg="#cbd5e1", bg="#0f172a", font=("Sans", 9, "bold")).pack(anchor="w")
+                  act_v = tk.StringVar(value=cur["action"])
+                  cb = ttk.Combobox(frm, textvariable=act_v, values=[k for _, k in KEY_PRESETS], font=("Sans", 10))
+                  cb.pack(fill="x", pady=(2, 8))
+
+                  sz_row = tk.Frame(frm, bg="#0f172a")
+                  sz_row.pack(fill="x", pady=(2, 8))
+                  tk.Label(sz_row, text="Width:", fg="#cbd5e1", bg="#0f172a", font=("Sans", 9)).pack(side="left")
+                  w_v = tk.IntVar(value=cur["w"])
+                  tk.Spinbox(sz_row, from_=40, to=220, textvariable=w_v, width=5, bg="#1e293b", fg="#ffffff").pack(side="left", padx=(4, 14))
+                  tk.Label(sz_row, text="Height:", fg="#cbd5e1", bg="#0f172a", font=("Sans", 9)).pack(side="left")
+                  h_v = tk.IntVar(value=cur["h"])
+                  tk.Spinbox(sz_row, from_=36, to=180, textvariable=h_v, width=5, bg="#1e293b", fg="#ffffff").pack(side="left", padx=4)
+
+                  clr_v = tk.StringVar(value=cur["color"])
+                  crow = tk.Frame(frm, bg="#0f172a")
+                  crow.pack(anchor="w", pady=(2, 10))
+                  for hx in ("#0078d4", "#10b981", "#e11d48", "#6366f1", "#f59e0b", "#334155"):
+                      tk.Button(crow, bg=hx, width=3, relief="flat", command=lambda c=hx: clr_v.set(c)).pack(side="left", padx=3)
+
+                  brow = tk.Frame(frm, bg="#0f172a")
+                  brow.pack(fill="x", pady=(8, 0))
+
+                  def save_btn():
+                      cur["label"] = lbl_v.get().strip() or "BTN"
+                      cur["action"] = act_v.get().strip() or "space"
+                      cur["w"] = int(w_v.get())
+                      cur["h"] = int(h_v.get())
+                      cur["color"] = clr_v.get()
+                      if is_new:
+                          self.buttons.append(cur)
+                      else:
+                          self.buttons[idx] = cur
+                      save_buttons(self.buttons)
+                      dlg.destroy()
+                      self.render_pads()
+
+                  def del_btn():
+                      if not is_new:
+                          self.buttons.pop(idx)
+                          save_buttons(self.buttons)
+                      dlg.destroy()
+                      self.render_pads()
+
+                  tk.Button(brow, text="Save Button", command=save_btn, bg="#10b981", fg="#ffffff", relief="flat", font=("Sans", 9, "bold"), padx=12, pady=5).pack(side="left")
+                  if not is_new:
+                      tk.Button(brow, text="Delete Button", command=del_btn, bg="#dc2626", fg="#ffffff", relief="flat", font=("Sans", 9, "bold"), padx=12, pady=5).pack(side="left", padx=8)
+                  tk.Button(brow, text="Cancel", command=dlg.destroy, bg="#334155", fg="#ffffff", relief="flat", font=("Sans", 9), padx=10, pady=5).pack(side="right")
+
+              def add_dialog(self):
+                  self.edit_dialog(None)
+
+              def reset_defaults(self):
+                  self.buttons = [dict(b) for b in DEFAULT_BUTTONS]
+                  save_buttons(self.buttons)
+                  self.render_pads()
+
+              def close_all(self):
+                  if os.path.exists(PID_FILE):
+                      os.remove(PID_FILE)
+                  subprocess.Popen(["diveos-mobile-toggle", "--off"])
+                  self.destroy()
+
+          if "--stop" in sys.argv:
+              if os.path.exists(PID_FILE):
+                  try:
+                      os.kill(int(open(PID_FILE).read().strip()), signal.SIGTERM)
+                  except Exception:
+                      pass
+                  try:
+                      os.remove(PID_FILE)
+                  except Exception:
+                      pass
+              sys.exit(0)
+
+          if os.path.exists(PID_FILE):
+              try:
+                  old = int(open(PID_FILE).read().strip())
+                  if old != os.getpid():
+                      os.kill(old, signal.SIGTERM)
+              except Exception:
+                  pass
+          open(PID_FILE, "w").write(str(os.getpid()))
+          MobileOverlayApp("--edit" in sys.argv).mainloop()
+          EOF
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-overlay
+
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-toggle
+          #!/usr/bin/env python3
+          import os, re, subprocess, sys
+          sys.path.append("/usr/local/lib")
+          from diveos_ui import load_ui_state, save_ui_state
+
+          st = load_ui_state()
+          en = True if "--on" in sys.argv else (False if "--off" in sys.argv else not st.get("mobile_enabled", False))
+          st["mobile_enabled"] = en
+          save_ui_state(st)
+
+          lcfg = os.path.expanduser("~/.config/libfm/libfm.conf")
+          os.makedirs(os.path.dirname(lcfg), exist_ok=True)
+          txt = open(lcfg).read() if os.path.exists(lcfg) else "[config]\nquick_exec=1\nsingle_click=0\nbig_icon_size=48\n"
+          txt = re.sub(r"single_click=\d", f"single_click={'1' if en else '0'}", txt) if "single_click=" in txt else txt + f"\nsingle_click={'1' if en else '0'}\n"
+          open(lcfg, "w").write(txt)
+
+          if en:
+              subprocess.Popen(["diveos-mobile-overlay"])
+          else:
+              subprocess.Popen(["diveos-mobile-overlay", "--stop"])
+          subprocess.Popen(["diveos-osd", f"Mobile Support ({st.get('mobile_device','iphone').title()}): {'ON' if en else 'OFF'}"])
+          EOF
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-toggle
 
           cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-terminal
           #!/usr/bin/env python3
@@ -2152,26 +2508,6 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-gdebi
 
-          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-toggle
-          #!/usr/bin/env python3
-          import os, re, subprocess, sys
-          sys.path.append("/usr/local/lib")
-          from diveos_ui import load_ui_state, save_ui_state
-
-          st = load_ui_state()
-          en = True if "--on" in sys.argv else (False if "--off" in sys.argv else not st.get("mobile_enabled", False))
-          st["mobile_enabled"] = en
-          save_ui_state(st)
-
-          lcfg = os.path.expanduser("~/.config/libfm/libfm.conf")
-          os.makedirs(os.path.dirname(lcfg), exist_ok=True)
-          txt = open(lcfg).read() if os.path.exists(lcfg) else "[config]\nquick_exec=1\nsingle_click=0\nbig_icon_size=48\n"
-          txt = re.sub(r"single_click=\d", f"single_click={'1' if en else '0'}", txt) if "single_click=" in txt else txt + f"\nsingle_click={'1' if en else '0'}\n"
-          open(lcfg, "w").write(txt)
-          subprocess.Popen(["diveos-osd", f"Mobile Support ({st.get('mobile_device','iphone').title()}): {'ON' if en else 'OFF'}"])
-          EOF
-          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-toggle
-
           cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mc-persist
           #!/usr/bin/env python3
           import json, os, shutil, subprocess, sys
@@ -2281,11 +2617,11 @@ jobs:
             pulseaudio --start --exit-idle-time=-1 2>/dev/null || true
             sleep 0.5
             amixer -q sset Master unmute 2>/dev/null || true
-            amixer -q sset Master 85% 2>/dev/null || true
+            amixer -q sset Master 80% 2>/dev/null || true
             amixer -q sset PCM unmute 2>/dev/null || true
-            amixer -q sset PCM 90% 2>/dev/null || true
+            amixer -q sset PCM 75% 2>/dev/null || true
             pactl set-sink-mute @DEFAULT_SINK@ 0 2>/dev/null || true
-            pactl set-sink-volume @DEFAULT_SINK@ 85% 2>/dev/null || true
+            pactl set-sink-volume @DEFAULT_SINK@ 80% 2>/dev/null || true
           ) &
 
           [ -f /usr/share/diveos/wallpapers/winbloom.png ] || sudo diveos-gen-assets
