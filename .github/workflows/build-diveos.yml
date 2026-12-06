@@ -22,12 +22,12 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h
 
-      - name: Stage DiveOS 6.0 configuration and system packages
+      - name: Create DiveOS 6.0 configuration and system files
         run: |
           rm -rf diveos-stage
           mkdir -p diveos-stage/config/{package-lists,hooks/normal,includes.chroot/usr/local/bin,includes.chroot/usr/local/lib,includes.chroot/usr/share/applications,includes.chroot/usr/share/diveos/wallpapers,includes.chroot/usr/share/diveos/icons,includes.chroot/usr/share/themes/DiveOS-Modern/openbox-3,includes.chroot/etc/skel/.config/openbox,includes.chroot/etc/skel/.config/pcmanfm/diveos,includes.chroot/etc/skel/.config/libfm,includes.chroot/etc/xdg/tint2,includes.chroot/etc/sudoers.d,includes.chroot/etc/lightdm/lightdm.conf.d,includes.chroot/etc/default,includes.chroot/etc/sysctl.d}
 
-          cat << 'EOF_PKG' > diveos-stage/config/package-lists/diveos.list.chroot
+          cat << 'EOF' > diveos-stage/config/package-lists/diveos.list.chroot
           live-boot
           systemd-sysv
           network-manager
@@ -74,34 +74,34 @@ jobs:
           openjdk-17-jre
           wine
           wine64
-          wine32
+          wine32:i386
           EOF
+
+          grep -E '[\[\]\*]' diveos-stage/config/package-lists/diveos.list.chroot && exit 1 || true
 
           echo "user ALL=(ALL) NOPASSWD: ALL" > diveos-stage/config/includes.chroot/etc/sudoers.d/diveos-live
           chmod 0440 diveos-stage/config/includes.chroot/etc/sudoers.d/diveos-live
 
-          cat << 'EOF_LDM' > diveos-stage/config/includes.chroot/etc/lightdm/lightdm.conf.d/01-diveos.conf
+          cat << 'EOF' > diveos-stage/config/includes.chroot/etc/lightdm/lightdm.conf.d/01-diveos.conf
           [Seat:*]
           autologin-user=user
           autologin-user-timeout=0
           user-session=openbox
           EOF
 
-          cat << 'EOF_ZRAM' > diveos-stage/config/includes.chroot/etc/default/zramswap
+          cat << 'EOF' > diveos-stage/config/includes.chroot/etc/default/zramswap
           ALGO=lz4
           PERCENT=50
           PRIORITY=100
           EOF
 
-          cat << 'EOF_SYSCTL' > diveos-stage/config/includes.chroot/etc/sysctl.d/99-diveos-opt.conf
+          cat << 'EOF' > diveos-stage/config/includes.chroot/etc/sysctl.d/99-diveos-opt.conf
           vm.swappiness=10
           vm.vfs_cache_pressure=50
           net.ipv4.tcp_fastopen=3
           EOF
 
-      - name: Stage Fluent UI library, compositor, animations, and assets
-        run: |
-          cat << 'EOF_UI' > diveos-stage/config/includes.chroot/usr/local/lib/diveos_ui.py
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/lib/diveos_ui.py
           import json, os, tkinter as tk
 
           CFG_DIR   = os.path.expanduser("~/.config/diveos")
@@ -148,8 +148,7 @@ jobs:
               return {"bg": "#f3f6fb", "side": "#e9eff7", "card": "#ffffff", "border": "#d0e0f0", "acc": acc, "text": "#0f172a", "sub": "#475569"}
 
           def animate_window(win):
-              s = load_ui_state()
-              if not s.get("animations", True):
+              if not load_ui_state().get("animations", True):
                   return
               try:
                   win.attributes("-alpha", 0.15)
@@ -226,9 +225,9 @@ jobs:
                   tx = 14 if self.anchor == "w" else w // 2
                   anc = "w" if self.anchor == "w" else "center"
                   self.create_text(tx, h // 2, text=self.text, fill=self.fg, font=self.font, anchor=anc)
-          EOF_UI
+          EOF
 
-          cat << 'EOF_OSD' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-osd
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-osd
           #!/usr/bin/env python3
           import sys, tkinter as tk
           msg = " ".join(sys.argv[1:]) or "DiveOS Notification"
@@ -249,10 +248,10 @@ jobs:
                   r.after(25, lambda: fade(a))
           r.after(1800, fade)
           r.mainloop()
-          EOF_OSD
+          EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-osd
 
-          cat << 'EOF_GLASS' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-glass-engine
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-glass-engine
           #!/bin/bash
           CFG_DIR="$HOME/.config/diveos"
           mkdir -p "$CFG_DIR"
@@ -283,10 +282,10 @@ jobs:
           fade-out-step = 0.15;
           PEOF
           picom --config "$CFG_DIR/picom-user.conf" -b
-          EOF_GLASS
+          EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-glass-engine
 
-          cat << 'EOF_ASSETS' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-gen-assets
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-gen-assets
           #!/usr/bin/env python3
           import math, os
           from PIL import Image, ImageDraw
@@ -344,12 +343,12 @@ jobs:
               else:
                   d.ellipse([20,20,44,44], outline="#ffffff", width=4)
               im.save(f"/usr/share/diveos/icons/{fn}", "PNG")
-          EOF_ASSETS
+          EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-gen-assets
 
-      - name: Stage Windows-style Openbox theme, taskbar, and Start Menu
+      - name: Create Openbox theme, taskbar, Start Menu, File Explorer, and Antivirus
         run: |
-          cat << 'EOF_THEME' > diveos-stage/config/includes.chroot/usr/share/themes/DiveOS-Modern/openbox-3/themerc
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/share/themes/DiveOS-Modern/openbox-3/themerc
           window.active.title.bg: flat solid
           window.active.title.bg.color: #0078d4
           window.active.label.bg: parentrelative
@@ -363,8 +362,6 @@ jobs:
           window.active.button.hover.bg: flat solid
           window.active.button.hover.bg.color: #106ebe
           window.active.button.hover.image.color: #ffffff
-          window.active.button.pressed.bg: flat solid
-          window.active.button.pressed.bg.color: #005a9e
           window.active.border.color: #0078d4
           window.inactive.title.bg: flat solid
           window.inactive.title.bg.color: #eef3f9
@@ -393,9 +390,9 @@ jobs:
           menu.items.active.text.color: #ffffff
           menu.border.color: #0078d4
           menu.border.width: 1
-          EOF_THEME
+          EOF
 
-          cat << 'EOF_RC' > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/rc.xml
+          cat << 'EOF' > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/rc.xml
           <?xml version="1.0" encoding="UTF-8"?>
           <openbox_config xmlns="http://openbox.org/3.4/rc">
             <resistance><strength>10</strength><screen_edge_strength>20</screen_edge_strength></resistance>
@@ -407,7 +404,7 @@ jobs:
               <keepBorder>yes</keepBorder>
               <animateIconify>yes</animateIconify>
               <font place="ActiveWindow"><name>Sans</name><size>10</size><weight>Bold</weight><slant>Normal</slant></font>
-              <font place="InactiveWindow"><name>Sans</name><size>10</size><weight>Normal</slant><slant>Normal</slant></font>
+              <font place="InactiveWindow"><name>Sans</name><size>10</size><weight>Normal</weight><slant>Normal</slant></font>
               <font place="MenuHeader"><name>Sans</name><size>10</size><weight>Bold</weight><slant>Normal</slant></font>
               <font place="MenuItem"><name>Sans</name><size>10</size><weight>Normal</weight><slant>Normal</slant></font>
             </theme>
@@ -434,9 +431,9 @@ jobs:
               <context name="Root"><mousebind button="Right" action="Press"><action name="ShowMenu"><menu>root-menu</menu></action></mousebind></context>
             </mouse>
           </openbox_config>
-          EOF_RC
+          EOF
 
-          cat << 'EOF_MENU' > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/menu.xml
+          cat << 'EOF' > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/menu.xml
           <?xml version="1.0" encoding="UTF-8"?>
           <openbox_menu xmlns="http://openbox.org/3.4/menu">
             <menu id="root-menu" label="DiveOS 6.0">
@@ -457,9 +454,9 @@ jobs:
               <item label="Shut Down"><action name="Execute"><command>sudo poweroff</command></action></item>
             </menu>
           </openbox_menu>
-          EOF_MENU
+          EOF
 
-          cat << 'EOF_TINT' > diveos-stage/config/includes.chroot/etc/xdg/tint2/tint2rc
+          cat << 'EOF' > diveos-stage/config/includes.chroot/etc/xdg/tint2/tint2rc
           rounded = 0
           border_width = 1
           border_sides = T
@@ -504,9 +501,9 @@ jobs:
           time2_font = Sans 8
           clock_font_color = #0f172a 100
           clock_padding = 8 2
-          EOF_TINT
+          EOF
 
-          cat << 'EOF_START' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-launcher
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-launcher
           #!/usr/bin/env python3
           import glob, os, signal, subprocess, sys, tkinter as tk
           from PIL import Image, ImageTk
@@ -602,10 +599,7 @@ jobs:
                       if ic and os.path.exists(ic):
                           ph = ImageTk.PhotoImage(Image.open(ic).convert("RGBA").resize((28, 28), Image.LANCZOS))
                           self.icons[lbl] = ph
-                      if ph:
-                          w1 = tk.Label(tile, image=ph, bg=p["side"], cursor="hand2")
-                      else:
-                          w1 = tk.Label(tile, text=lbl[:2].upper(), bg=p["acc"], fg="#ffffff", font=("Sans", 9, "bold"), width=3, pady=4, cursor="hand2")
+                      w1 = tk.Label(tile, image=ph, bg=p["side"], cursor="hand2") if ph else tk.Label(tile, text=lbl[:2].upper(), bg=p["acc"], fg="#ffffff", font=("Sans", 9, "bold"), width=3, pady=4, cursor="hand2")
                       w1.pack(pady=(6, 2))
                       w2 = tk.Label(tile, text=lbl, fg=p["text"], bg=p["side"], font=("Sans", 8, "bold"), cursor="hand2")
                       w2.pack(pady=(0, 6))
@@ -650,12 +644,10 @@ jobs:
                   self.destroy()
 
           StartMenu().mainloop()
-          EOF_START
+          EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-launcher
 
-      - name: Stage Modern File Explorer and DiveShield Antivirus
-        run: |
-          cat << 'EOF_FILES' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-files
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-files
           #!/usr/bin/env python3
           import datetime, os, shutil, subprocess, sys, tkinter as tk
           from tkinter import messagebox, simpledialog, ttk
@@ -726,21 +718,19 @@ jobs:
                   side.pack(side="left", fill="y", padx=(0, 10))
                   side.pack_propagate(False)
                   tk.Label(side, text="Quick Access", fg=self.p["sub"], bg=self.p["side"], font=("Sans", 9, "bold")).pack(anchor="w", padx=6, pady=(0, 6))
-                  places = [
+                  for name, path in [
                       ("Home", os.path.expanduser("~")),
                       ("Desktop", os.path.expanduser("~/Desktop")),
                       ("Downloads", os.path.expanduser("~/Downloads")),
                       ("Applications", os.path.expanduser("~/Applications")),
                       ("Minecraft Saves", os.path.expanduser("~/.local/share/PrismLauncher")),
                       ("System Root (/)", "/"),
-                  ]
-                  for name, path in places:
+                  ]:
                       DiveButton(side, text=name, command=lambda x=path: self.navigate(x), bg=self.p["side"], fg=self.p["text"], width=165, height=34, anchor="w").pack(pady=2)
 
                   card = tk.Frame(body, bg=self.p["card"], highlightbackground=self.p["border"], highlightthickness=1)
                   card.pack(side="right", fill="both", expand=True)
-                  cols = ("Name", "Type", "Size", "Modified")
-                  self.tree = ttk.Treeview(card, columns=cols, show="headings", selectmode="browse")
+                  self.tree = ttk.Treeview(card, columns=("Name", "Type", "Size", "Modified"), show="headings", selectmode="browse")
                   for c, w, anc in [("Name", 360, "w"), ("Type", 130, "w"), ("Size", 100, "e"), ("Modified", 145, "w")]:
                       self.tree.heading(c, text=c)
                       self.tree.column(c, width=w, anchor=anc)
@@ -792,24 +782,21 @@ jobs:
                           st = os.stat(full)
                           mtime = datetime.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M")
                           if os.path.isdir(full):
-                              dirs.append((name, "Folder", "—", mtime, full))
+                              dirs.append((name, "Folder", "—", mtime))
                           else:
                               ext = os.path.splitext(name)[1].upper().lstrip(".") or "File"
-                              files.append((name, f"{ext} File", fmt_sz(st.st_size), mtime, full))
+                              files.append((name, f"{ext} File", fmt_sz(st.st_size), mtime))
                       except Exception:
                           continue
                   dirs.sort(key=lambda x: x[0].lower())
                   files.sort(key=lambda x: x[0].lower())
                   for item in dirs + files:
-                      self.tree.insert("", "end", values=item[:4], tags=(item[4],))
+                      self.tree.insert("", "end", values=item)
                   self.status.config(text=f"{len(dirs)} folders, {len(files)} files  •  {self.cur_dir}")
 
               def selected_path(self):
                   sel = self.tree.selection()
-                  if not sel:
-                      return None
-                  name = self.tree.item(sel[0], "values")[0]
-                  return os.path.join(self.cur_dir, name)
+                  return os.path.join(self.cur_dir, self.tree.item(sel[0], "values")[0]) if sel else None
 
               def open_selected(self):
                   p = self.selected_path()
@@ -847,10 +834,7 @@ jobs:
                   if not self.clipboard_item or not os.path.exists(self.clipboard_item):
                       return
                   dst = os.path.join(self.cur_dir, os.path.basename(self.clipboard_item))
-                  if os.path.isdir(self.clipboard_item):
-                      shutil.copytree(self.clipboard_item, dst, dirs_exist_ok=True)
-                  else:
-                      shutil.copy2(self.clipboard_item, dst)
+                  shutil.copytree(self.clipboard_item, dst, dirs_exist_ok=True) if os.path.isdir(self.clipboard_item) else shutil.copy2(self.clipboard_item, dst)
                   self.refresh()
 
               def rename_selected(self):
@@ -869,18 +853,16 @@ jobs:
                       self.refresh()
 
               def scan_selected(self):
-                  p = self.selected_path() or self.cur_dir
-                  subprocess.Popen(["diveos-antivirus", p])
+                  subprocess.Popen(["diveos-antivirus", self.selected_path() or self.cur_dir])
 
           DiveOSFiles(sys.argv[1] if len(sys.argv) > 1 else None).mainloop()
-          EOF_FILES
+          EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-files
 
-          # DiveShield Antivirus Engine + Real-Time Guard + Quarantine Vault
-          cat << 'EOF_AV' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-antivirus
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-antivirus
           #!/usr/bin/env python3
           import datetime, hashlib, json, os, re, shutil, subprocess, sys, threading, tkinter as tk
-          from tkinter import filedialog, messagebox
+          from tkinter import filedialog
           import psutil
           sys.path.append("/usr/local/lib")
           from diveos_ui import DiveButton, get_palette, animate_window
@@ -896,7 +878,7 @@ jobs:
           HEURISTICS = [
               (re.compile(rb"X5O!P%@AP\[4\\PZX54\(P\^\)7CC\)7\}\$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!\$H\+H\*"), "TestVirus.EICAR", "High"),
               (re.compile(rb"(/dev/tcp/\d+\.\d+\.\d+\.\d+|bash\s+-i\s+>&|nc\s+-e\s+/bin/(ba)?sh|mkfifo\s+/tmp/.*nc\s+)"), "Trojan.Linux.ReverseShell", "Critical"),
-              (re.compile(rb"(SetWindowsHookEx|GetAsyncKeyState|pynput\.keyboard|keyboard\.on_press|xinput\s+test)"), "Spyware.Keylogger.Hook", "High"),
+              (re.compile(rb"(SetWindowsHookEx|GetAsyncKeyState|pynput\.keyboard|keyboard\.on_press)"), "Spyware.Keylogger.Hook", "High"),
               (re.compile(rb"(stratum\+tcp://|xmrig|minerd|coinhive)"), "Malware.CryptoMiner", "High"),
               (re.compile(rb"(LD_PRELOAD\s*=|chmod\s+\+s\s+/tmp|rm\s+-rf\s+--no-preserve-root\s+/)"), "Trojan.System.Sabotage", "Critical"),
               (re.compile(rb"(Fernet\(|AES\.new\().{0,220}(os\.walk\().{0,220}(os\.remove\(|shutil\.rmtree\()", re.S), "Ransomware.FileEncryptor", "Critical"),
@@ -973,7 +955,6 @@ jobs:
                   self.box.pack(fill="both", expand=True, padx=16, pady=(0, 14))
                   self.render_dashboard()
                   animate_window(self)
-
                   if target:
                       self.after(200, lambda: self.start_scan([target]))
 
@@ -985,13 +966,12 @@ jobs:
                   self.clear_box()
                   p = self.p
                   tk.Label(self.box, text="Active Security Shields", fg=p["text"], bg=p["card"], font=("Sans", 12, "bold")).pack(anchor="w", pady=(0, 8))
-                  shields = [
+                  for title, desc in [
                       ("Real-Time File & Download Guard", "Automatically inspects new files in ~/Downloads and /tmp for trojans, spyware, and viruses."),
                       ("Heuristic Behavioral Analyzer", "Detects reverse shells, keyloggers, crypto-miners, obfuscated droppers, and ransomware loops."),
                       ("Process & Memory Monitor", "Flags hidden executables running from /tmp or /dev/shm."),
                       ("Quarantine Vault Isolation", "Strips permissions (0000) and isolates detected threats safely away from the OS."),
-                  ]
-                  for title, desc in shields:
+                  ]:
                       r = tk.Frame(self.box, bg=p["side"], padx=12, pady=8)
                       r.pack(fill="x", pady=4)
                       tk.Label(r, text=f"✔  {title}", fg="#059669", bg=p["side"], font=("Sans", 10, "bold")).pack(anchor="w")
@@ -1019,7 +999,7 @@ jobs:
 
                   def worker():
                       scanned = 0
-                      for proc in psutil.process_iter(["pid", "name", "exe"]):
+                      for proc in psutil.process_iter(["pid", "exe"]):
                           try:
                               exe = proc.info.get("exe") or ""
                               if exe.startswith(("/tmp/", "/dev/shm/")):
@@ -1090,38 +1070,34 @@ jobs:
                   if os.path.exists(qp):
                       os.chmod(qp, 0o600)
                       os.remove(qp)
-                  db = [x for x in json.load(open(QUAR_DB)) if x["id"] != item["id"]]
-                  json.dump(db, open(QUAR_DB, "w"), indent=2)
+                  json.dump([x for x in json.load(open(QUAR_DB)) if x["id"] != item["id"]], open(QUAR_DB, "w"), indent=2)
                   self.show_vault()
 
           if "--guard" in sys.argv:
               import time
               seen = set()
-              watch_dirs = [os.path.expanduser("~/Downloads"), "/tmp"]
               while True:
-                  for wd in watch_dirs:
-                      if not os.path.isdir(wd):
-                          continue
-                      for fn in os.listdir(wd):
-                          fp = os.path.join(wd, fn)
-                          if fp in seen or not os.path.isfile(fp):
-                              continue
-                          seen.add(fp)
-                          hit = scan_single_file(fp)
-                          if hit:
-                              quarantine_file(fp, hit["threat"])
-                              subprocess.Popen(["diveos-osd", f"DiveShield Blocked & Quarantined: {hit['threat']}"])
+                  for wd in (os.path.expanduser("~/Downloads"), "/tmp"):
+                      if os.path.isdir(wd):
+                          for fn in os.listdir(wd):
+                              fp = os.path.join(wd, fn)
+                              if fp not in seen and os.path.isfile(fp):
+                                  seen.add(fp)
+                                  hit = scan_single_file(fp)
+                                  if hit:
+                                      quarantine_file(fp, hit["threat"])
+                                      subprocess.Popen(["diveos-osd", f"DiveShield Blocked: {hit['threat']}"])
                   time.sleep(3)
           else:
               DiveShieldApp(sys.argv[1] if len(sys.argv) > 1 else None).mainloop()
-          EOF_AV
+          EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-antivirus
 
-      - name: Stage DiveOS App Hub (.deb, Linux, .exe, .msi) and Settings (Round/Sharp Buttons + Optimizer)
+      - name: Create App Hub, Settings, Terminal, Task Manager, and Boot Hooks
         run: |
-          cat << 'EOF_STORE' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-store
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-store
           #!/usr/bin/env python3
-          import glob, json, os, re, shutil, subprocess, sys, threading, urllib.request, tkinter as tk
+          import glob, json, os, shutil, subprocess, sys, threading, urllib.request, tkinter as tk
           from tkinter import filedialog
           sys.path.append("/usr/local/lib")
           from diveos_ui import DiveButton, get_palette, animate_window
@@ -1370,14 +1346,13 @@ jobs:
                       subprocess.Popen(["wine", p])
 
           DiveOSStore().mainloop()
-          EOF_STORE
+          EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-store
 
-          # DiveOS Settings (Round vs Sharp Buttons, Window Corners, Theme, Storage Optimizer, Mobile, Minecraft)
-          cat << 'EOF_SET' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-settings
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-settings
           #!/usr/bin/env python3
           import glob, json, os, re, shutil, subprocess, sys, tkinter as tk
-          from tkinter import filedialog, messagebox
+          from tkinter import filedialog
           sys.path.append("/usr/local/lib")
           from diveos_ui import DiveButton, load_ui_state, save_ui_state, get_palette, animate_window, CFG_DIR
 
@@ -1490,7 +1465,6 @@ jobs:
                   rad = 18 if (is_fl and self.state["radius"] > 0) else 0
                   dock_bg = "#0f172a 96" if dark else "#f3f6fb 96"
                   dock_fg = "#f8fafc 100" if dark else "#0f172a 100"
-                  t1 = ("%H:%M:%S" if self.state["clock_sec"] else "%H:%M") if self.state["clock_24h"] else ("%I:%M:%S %p" if self.state["clock_sec"] else "%I:%M %p")
                   tint = f"""rounded = {rad}
           border_width = 1
           border_sides = {'TBLR' if is_fl else 'T'}
@@ -1529,7 +1503,7 @@ jobs:
           task_font_color = {dock_fg}
           systray_padding = 6 2 6
           systray_icon_size = 18
-          time1_format = {t1}
+          time1_format = %H:%M
           time2_format = %d/%m/%Y
           time1_font = Sans Bold 10
           time2_font = Sans 8
@@ -1605,7 +1579,6 @@ jobs:
               def page_desktop(self):
                   p = get_palette(self.state)
                   tk.Label(self.content, text="Taskbar & Desktop Wallpapers", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 6))
-
                   c1, p = self.card()
                   tk.Label(c1, text="Taskbar Layout & Height", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
                   r1 = tk.Frame(c1, bg=p["card"]); r1.pack(anchor="w")
@@ -1733,12 +1706,10 @@ jobs:
                       DiveButton(vr, text=tz.split("/")[-1], command=lambda z=tz: subprocess.Popen(["sudo", "timedatectl", "set-timezone", z]), bg=p["acc"], fg="#ffffff").pack(side="left", padx=(0, 6))
 
           DiveOSSettings().mainloop()
-          EOF_SET
+          EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-settings
 
-      - name: Stage Terminal, Task Manager, Mobile Overlay, Storage Persist, Launchers, and Hooks
-        run: |
-          cat << 'EOF_TERM' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-terminal
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-terminal
           #!/usr/bin/env python3
           import fcntl, os, pty, re, select, struct, subprocess, sys, termios, threading, tkinter as tk
           sys.path.append("/usr/local/lib")
@@ -1817,10 +1788,10 @@ jobs:
 
           cmd = " ".join(sys.argv[2:]) if len(sys.argv) > 2 and sys.argv[1] == "-e" else None
           DiveOSTerminal(cmd).mainloop()
-          EOF_TERM
+          EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-terminal
 
-          cat << 'EOF_TASK' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-taskmgr
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-taskmgr
           #!/usr/bin/env python3
           import os, signal, subprocess, sys, tkinter as tk
           from tkinter import ttk
@@ -1874,32 +1845,31 @@ jobs:
                   self.after(2000, self.tick)
 
           TaskMgr().mainloop()
-          EOF_TASK
+          EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-taskmgr
 
-          # Helpers: Firefox, GDebi, Mobile Pad, Persistent Storage, Desktop Sync, Wallpaper, Icon Lock
-          cat << 'EOF_HELP' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-firefox
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-firefox
           #!/bin/bash
           P="/tmp/diveos-ff-$(id -u)"
           mkdir -p "$P/default" && chmod 700 "$P" "$P/default"
           rm -f "$P/default/.parentlock" "$P/default/lock" 2>/dev/null || true
           [ -f "$P/default/prefs.js" ] || printf 'user_pref("browser.shell.checkDefaultBrowser", false);\nuser_pref("network.dns.disableIPv6", true);\nuser_pref("browser.cache.disk.enable", false);\n' > "$P/default/prefs.js"
           exec /usr/bin/firefox-esr --no-remote --profile "$P/default" "$@"
-          EOF_HELP
+          EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-firefox
 
-          cat << 'EOF_GDEBI' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-gdebi
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-gdebi
           #!/bin/bash
           F="$1"
           [ -z "$F" ] && F=$(zenity --file-selection --file-filter="Debian Packages (*.deb) | *.deb" 2>/dev/null)
           [ -z "$F" ] && exit 0
           exec diveos-terminal -e "sudo apt-get -o Acquire::ForceIPv4=true update && sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::ForceIPv4=true install -y '$F'; read -p 'Done! Press Enter...'"
-          EOF_GDEBI
+          EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-gdebi
 
-          cat << 'EOF_MOB' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-toggle
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-toggle
           #!/usr/bin/env python3
-          import json, os, re, subprocess, sys
+          import os, re, subprocess, sys
           sys.path.append("/usr/local/lib")
           from diveos_ui import load_ui_state, save_ui_state
 
@@ -1914,10 +1884,10 @@ jobs:
           txt = re.sub(r"single_click=\d", f"single_click={'1' if en else '0'}", txt) if "single_click=" in txt else txt + f"\nsingle_click={'1' if en else '0'}\n"
           open(lcfg, "w").write(txt)
           subprocess.Popen(["diveos-osd", f"Mobile Support ({st.get('mobile_device','iphone').title()}): {'ON' if en else 'OFF'}"])
-          EOF_MOB
+          EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-toggle
 
-          cat << 'EOF_PERSIST' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mc-persist
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mc-persist
           #!/usr/bin/env python3
           import json, os, shutil, subprocess, sys
 
@@ -1958,10 +1928,10 @@ jobs:
           if "--status" in sys.argv:
               bd, bs = find_blank()
               print(json.dumps({"persistent": pers, "mountpoint": MNT if pers else "", "blank_disk": bd, "blank_size": bs}))
-          EOF_PERSIST
+          EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-mc-persist
 
-          cat << 'EOF_WPC' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-wallpaper-cycle
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-wallpaper-cycle
           #!/bin/bash
           WPS=(/usr/share/diveos/wallpapers/*.png)
           CUR=$(cat ~/.config/diveos/current_wallpaper 2>/dev/null)
@@ -1975,10 +1945,10 @@ jobs:
           mkdir -p ~/.config/diveos && echo "$NEXT" > ~/.config/diveos/current_wallpaper
           pcmanfm --profile diveos --set-wallpaper "$NEXT" &
           feh --bg-scale "$NEXT" &
-          EOF_WPC
+          EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-wallpaper-cycle
 
-          cat << 'EOF_ILOCK' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-icon-lock
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-icon-lock
           #!/bin/bash
           mkdir -p ~/.config/diveos
           F=~/.config/diveos/icons_locked
@@ -1991,10 +1961,9 @@ jobs:
             chattr +i ~/Desktop/*.desktop 2>/dev/null || true
             diveos-osd "Desktop Icons: Locked"
           fi
-          EOF_ILOCK
+          EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-icon-lock
 
-          # Desktop Launchers
           for app in \
             "diveos-launcher|Start Menu|diveos-launcher|/usr/share/diveos/icons/start.png|System;" \
             "diveos-files|File Explorer|diveos-files|/usr/share/diveos/icons/files.png|System;" \
@@ -2009,7 +1978,7 @@ jobs:
             printf "[Desktop Entry]\nName=%s\nExec=%s\nIcon=%s\nType=Application\nCategories=%s\n" "$nm" "$ex" "$ic" "$catg" > "diveos-stage/config/includes.chroot/usr/share/applications/${id}.desktop"
           done
 
-          cat << 'EOF_AUTO' > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/autostart
+          cat << 'EOF' > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/autostart
           export LIBGL_ALWAYS_SOFTWARE=1
           export QT_QUICK_BACKEND=software
           sudo chown -R user:user /home/user 2>/dev/null || true
@@ -2035,9 +2004,9 @@ jobs:
           feh --bg-scale /usr/share/diveos/wallpapers/winbloom.png &
           diveos-glass-engine &
           tint2 &
-          EOF_AUTO
+          EOF
 
-          cat << 'EOF_HOOK' > diveos-stage/config/hooks/normal/0200-diveos-finalize.hook.chroot
+          cat << 'EOF' > diveos-stage/config/hooks/normal/0200-diveos-finalize.hook.chroot
           #!/bin/bash
           set -e
           systemctl enable NetworkManager || true
@@ -2058,7 +2027,7 @@ jobs:
 
           apt-get clean
           rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
-          EOF_HOOK
+          EOF
           chmod +x diveos-stage/config/hooks/normal/0200-diveos-finalize.hook.chroot
 
       - name: Build DiveOS 6.0 Live ISO inside Debian Bookworm container
@@ -2086,7 +2055,7 @@ jobs:
                 --iso-application "DiveOS 6.0" \
                 --iso-publisher "DiveOS Project" \
                 --iso-volume "DiveOS-6.0" \
-                --debian-installer false \
+                --debian-installer none \
                 --memtest none \
                 --apt-recommends false
 
