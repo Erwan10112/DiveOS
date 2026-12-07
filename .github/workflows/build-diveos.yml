@@ -25,7 +25,7 @@ jobs:
       - name: Create DiveOS 6.0 configuration and system files
         run: |
           rm -rf diveos-stage
-          mkdir -p diveos-stage/config/{package-lists,hooks/normal,includes.chroot/usr/local/bin,includes.chroot/usr/local/lib,includes.chroot/usr/share/applications,includes.chroot/usr/share/diveos/wallpapers,includes.chroot/usr/share/diveos/icons,includes.chroot/usr/share/themes/DiveOS-Modern/openbox-3,includes.chroot/etc/skel/.config/openbox,includes.chroot/etc/skel/.config/pcmanfm/diveos,includes.chroot/etc/skel/.config/libfm,includes.chroot/etc/xdg/tint2,includes.chroot/etc/sudoers.d,includes.chroot/etc/lightdm/lightdm.conf.d,includes.chroot/etc/default,includes.chroot/etc/sysctl.d,includes.chroot/etc/pulse,includes.chroot/etc/openal}
+          mkdir -p diveos-stage/config/{package-lists,hooks/normal,includes.chroot/usr/local/bin,includes.chroot/usr/local/lib,includes.chroot/usr/share/applications,includes.chroot/usr/share/diveos/wallpapers,includes.chroot/usr/share/diveos/icons,includes.chroot/usr/share/themes/DiveOS-Modern/openbox-3,includes.chroot/etc/skel/.config/openbox,includes.chroot/etc/skel/.config/pcmanfm/diveos,includes.chroot/etc/skel/.config/libfm,includes.chroot/etc/xdg/tint2,includes.chroot/etc/sudoers.d,includes.chroot/etc/lightdm/lightdm.conf.d,includes.chroot/etc/default,includes.chroot/etc/sysctl.d,includes.chroot/etc/pulse,includes.chroot/etc/openal,includes.chroot/etc/modules-load.d,includes.chroot/etc/udev/rules.d}
 
           cat << 'EOF' > diveos-stage/config/package-lists/diveos.list.chroot
           live-boot
@@ -85,6 +85,13 @@ jobs:
           echo "user ALL=(ALL) NOPASSWD: ALL" > diveos-stage/config/includes.chroot/etc/sudoers.d/diveos-live
           chmod 0440 diveos-stage/config/includes.chroot/etc/sudoers.d/diveos-live
 
+          echo "uinput" > diveos-stage/config/includes.chroot/etc/modules-load.d/diveos-input.conf
+
+          cat << 'EOF' > diveos-stage/config/includes.chroot/etc/udev/rules.d/99-diveos-input.rules
+          KERNEL=="uinput", MODE="0666"
+          SUBSYSTEM=="input", KERNEL=="event*", MODE="0666"
+          EOF
+
           cat << 'EOF' > diveos-stage/config/includes.chroot/etc/lightdm/lightdm.conf.d/01-diveos.conf
           [Seat:*]
           autologin-user=user
@@ -102,13 +109,13 @@ jobs:
           flat-volumes = no
           high-priority = no
           realtime-scheduling = no
-          resample-method = speex-float-1
+          resample-method = speex-fixed-1
           avoid-resampling = yes
           default-sample-format = s16le
           default-sample-rate = 48000
           alternate-sample-rate = 44100
           default-sample-channels = 2
-          default-fragments = 8
+          default-fragments = 12
           default-fragment-size-msec = 40
           EOF
 
@@ -340,15 +347,75 @@ jobs:
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-glass-engine
 
-          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mc-mousefix
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mouse-engine
           #!/usr/bin/env python3
-          import glob, os, re, subprocess, sys, time
-          sys.path.append("/usr/local/lib")
-          from diveos_ui import load_ui_state
+          import fcntl, json, math, os, re, select, signal, struct, subprocess, sys, time
 
-          def get_pointer_devices():
+          CFG_DIR   = os.path.expanduser("~/.config/diveos")
+          MOUSE_CFG = os.path.join(CFG_DIR, "mouse_engine.json")
+          PID_FILE  = "/tmp/diveos-mouse-engine.pid"
+
+          DEFAULT_CFG = {
+              "enabled": True,
+              "desktop_speed": 1.0,
+              "camera_sens": 0.65,
+              "smoothing": 0.22,
+              "anti_spin": True,
+              "max_delta": 135,
+              "camera_lock": False,
+          }
+
+          UI_DEV_CREATE  = 0x5501
+          UI_DEV_DESTROY = 0x5502
+          UI_SET_EVBIT   = 0x40045564
+          UI_SET_KEYBIT  = 0x40045565
+          UI_SET_RELBIT  = 0x40045566
+          EVIOCGRAB      = 0x40044590
+
+          EV_SYN, EV_KEY, EV_REL = 0x00, 0x01, 0x02
+          SYN_REPORT = 0x00
+          REL_X, REL_Y, REL_HWHEEL, REL_WHEEL = 0x00, 0x01, 0x06, 0x08
+          BUTTONS = (0x110, 0x111, 0x112, 0x113, 0x114, 0x115, 0x116)
+
+          def load_cfg():
+              os.makedirs(CFG_DIR, exist_ok=True)
+              if os.path.exists(MOUSE_CFG):
+                  try:
+                      d = json.load(open(MOUSE_CFG))
+                      for k, v in DEFAULT_CFG.items():
+                          d.setdefault(k, v)
+                      return d
+                  except Exception:
+                      pass
+              save_cfg(DEFAULT_CFG)
+              return dict(DEFAULT_CFG)
+
+          def save_cfg(c):
+              os.makedirs(CFG_DIR, exist_ok=True)
+              json.dump(c, open(MOUSE_CFG, "w"), indent=2)
+
+          def find_rel_event_devs():
               devs = []
+              if not os.path.exists("/proc/bus/input/devices"):
+                  return devs
+              blocks = open("/proc/bus/input/devices", errors="ignore").read().split("\n\n")
+              for b in blocks:
+                  name_m = re.search(r'N: Name="([^"]+)"', b)
+                  hand_m = re.search(r'H: Handlers=([^\n]+)', b)
+                  rel_m  = re.search(r'B: REL=([^\n]+)', b)
+                  if not (name_m and hand_m and rel_m):
+                      continue
+                  if "DiveOS Custom Gaming Mouse" in name_m.group(1):
+                      continue
+                  ev_m = re.search(r'event(\d+)', hand_m.group(1))
+                  if ev_m and "mouse" in hand_m.group(1):
+                      devs.append(f"/dev/input/event{ev_m.group(1)}")
+              return devs
+
+          def set_vbox_tablet_state(disable_tablet):
+              subprocess.run(["xset", "m", "0", "0"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
               out = subprocess.getoutput("xinput list --short 2>/dev/null")
+              rel_ids, tab_ids = [], []
               for line in out.splitlines():
                   if "slave  pointer" not in line:
                       continue
@@ -357,21 +424,199 @@ jobs:
                       continue
                   did = m.group(1)
                   low = line.lower()
-                  is_tablet = any(k in low for k in ("tablet", "absolute", "touchscreen")) and "xtest" not in low
-                  devs.append((did, is_tablet))
-              return devs
-
-          def apply_x11_pointer_fix(gaming_mode=False):
-              subprocess.run(["xset", "m", "0", "0"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-              devs = get_pointer_devices()
-              has_relative = any(not is_tab for _, is_tab in devs)
-              for did, is_tab in devs:
+                  if "xtest" in low:
+                      continue
+                  if any(k in low for k in ("tablet", "absolute", "touchscreen")):
+                      tab_ids.append(did)
+                  else:
+                      rel_ids.append(did)
+              for did in rel_ids:
                   subprocess.run(["xinput", "--set-prop", did, "libinput Accel Profile Enabled", "0", "1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                   subprocess.run(["xinput", "--set-prop", did, "libinput Accel Speed", "0"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                  subprocess.run(["xinput", "--set-prop", did, "Device Accel Profile", "-1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                  if is_tab and has_relative:
-                      cmd = "disable" if gaming_mode else "enable"
-                      subprocess.run(["xinput", cmd, did], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+              if rel_ids:
+                  for did in tab_ids:
+                      subprocess.run(["xinput", "disable" if disable_tablet else "enable", did], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+          class VirtualMouseDriver:
+              def __init__(self):
+                  subprocess.run(["sudo", "modprobe", "uinput"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  subprocess.run(["bash", "-c", "sudo chmod 0666 /dev/uinput /dev/input/event* 2>/dev/null || true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  self.ufd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+                  fcntl.ioctl(self.ufd, UI_SET_EVBIT, EV_SYN)
+                  fcntl.ioctl(self.ufd, UI_SET_EVBIT, EV_KEY)
+                  fcntl.ioctl(self.ufd, UI_SET_EVBIT, EV_REL)
+                  for btn in BUTTONS:
+                      fcntl.ioctl(self.ufd, UI_SET_KEYBIT, btn)
+                  for rel in (REL_X, REL_Y, REL_WHEEL, REL_HWHEEL):
+                      fcntl.ioctl(self.ufd, UI_SET_RELBIT, rel)
+                  udev = struct.pack("80sHHHHi" + "i" * 256, b"DiveOS Custom Gaming Mouse", 0x03, 0x1D6B, 0x0104, 1, 0, *([0] * 256))
+                  os.write(self.ufd, udev)
+                  fcntl.ioctl(self.ufd, UI_DEV_CREATE)
+                  time.sleep(0.15)
+                  self.grabbed = {}
+                  self.rem_x = 0.0
+                  self.rem_y = 0.0
+                  self.smooth_x = 0.0
+                  self.smooth_y = 0.0
+
+              def sync_sources(self):
+                  wanted = set(find_rel_event_devs())
+                  for p in list(self.grabbed.keys()):
+                      if p not in wanted:
+                          try:
+                              fcntl.ioctl(self.grabbed[p], EVIOCGRAB, 0)
+                              os.close(self.grabbed[p])
+                          except Exception:
+                              pass
+                          del self.grabbed[p]
+                  for p in wanted:
+                      if p not in self.grabbed:
+                          try:
+                              fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK)
+                              fcntl.ioctl(fd, EVIOCGRAB, 1)
+                              self.grabbed[p] = fd
+                          except Exception:
+                              pass
+
+              def emit(self, ev_type, code, val):
+                  os.write(self.ufd, struct.pack("llHHi", 0, 0, ev_type, code, int(val)))
+
+              def close(self):
+                  for fd in self.grabbed.values():
+                      try:
+                          fcntl.ioctl(fd, EVIOCGRAB, 0)
+                          os.close(fd)
+                      except Exception:
+                          pass
+                  self.grabbed.clear()
+                  try:
+                      fcntl.ioctl(self.ufd, UI_DEV_DESTROY)
+                      os.close(self.ufd)
+                  except Exception:
+                      pass
+
+              def run(self):
+                  running = True
+                  def stop_sig(_s, _f):
+                      nonlocal running
+                      running = False
+                  signal.signal(signal.SIGTERM, stop_sig)
+                  signal.signal(signal.SIGINT, stop_sig)
+
+                  last_scan = 0.0
+                  last_cfg_t = 0.0
+                  last_cam_state = None
+                  cfg = load_cfg()
+
+                  try:
+                      while running:
+                          now = time.monotonic()
+                          if now - last_scan > 2.5:
+                              self.sync_sources()
+                              last_scan = now
+                          if now - last_cfg_t > 0.8:
+                              cfg = load_cfg()
+                              in_game = subprocess.call(["pgrep", "-x", "java"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+                              cam_active = bool(cfg.get("camera_lock", False)) or in_game
+                              if cam_active != last_cam_state:
+                                  set_vbox_tablet_state(cam_active)
+                                  last_cam_state = cam_active
+                              last_cfg_t = now
+
+                          if not self.grabbed:
+                              time.sleep(0.2)
+                              continue
+
+                          rlist, _, _ = select.select(list(self.grabbed.values()), [], [], 0.05)
+                          dx_acc, dy_acc = 0, 0
+                          moved = False
+                          for fd in rlist:
+                              try:
+                                  buf = os.read(fd, 24 * 64)
+                              except BlockingIOError:
+                                  continue
+                              except Exception:
+                                  self.sync_sources()
+                                  break
+                              for off in range(0, len(buf) - 23, 24):
+                                  _, _, et, ec, ev = struct.unpack_from("llHHi", buf, off)
+                                  if et == EV_KEY:
+                                      self.emit(EV_KEY, ec, ev)
+                                      self.emit(EV_SYN, SYN_REPORT, 0)
+                                  elif et == EV_REL:
+                                      if ec == REL_X:
+                                          dx_acc += ev
+                                          moved = True
+                                      elif ec == REL_Y:
+                                          dy_acc += ev
+                                          moved = True
+                                      elif ec in (REL_WHEEL, REL_HWHEEL):
+                                          self.emit(EV_REL, ec, ev)
+                                          self.emit(EV_SYN, SYN_REPORT, 0)
+
+                          if moved:
+                              in_game = bool(last_cam_state)
+                              if cfg.get("anti_spin", True):
+                                  lim = int(cfg.get("max_delta", 135))
+                                  if abs(dx_acc) > lim * 2 or abs(dy_acc) > lim * 2:
+                                      dx_acc, dy_acc = 0, 0
+                                  else:
+                                      dx_acc = max(-lim, min(lim, dx_acc))
+                                      dy_acc = max(-lim, min(lim, dy_acc))
+
+                              sens = float(cfg.get("camera_sens", 0.65) if in_game else cfg.get("desktop_speed", 1.0))
+                              sm = float(cfg.get("smoothing", 0.22)) if in_game else 0.0
+                              if sm > 0.01:
+                                  self.smooth_x = self.smooth_x * sm + dx_acc * (1.0 - sm)
+                                  self.smooth_y = self.smooth_y * sm + dy_acc * (1.0 - sm)
+                                  fx = self.smooth_x * sens + self.rem_x
+                                  fy = self.smooth_y * sens + self.rem_y
+                              else:
+                                  fx = dx_acc * sens + self.rem_x
+                                  fy = dy_acc * sens + self.rem_y
+
+                              ix, iy = int(math.trunc(fx)), int(math.trunc(fy))
+                              self.rem_x = fx - ix
+                              self.rem_y = fy - iy
+                              if ix != 0 or iy != 0:
+                                  if ix != 0:
+                                      self.emit(EV_REL, REL_X, ix)
+                                  if iy != 0:
+                                      self.emit(EV_REL, REL_Y, iy)
+                                  self.emit(EV_SYN, SYN_REPORT, 0)
+                  finally:
+                      set_vbox_tablet_state(False)
+                      self.close()
+
+          if "--toggle-lock" in sys.argv:
+              c = load_cfg()
+              c["camera_lock"] = not bool(c.get("camera_lock", False))
+              save_cfg(c)
+              set_vbox_tablet_state(c["camera_lock"])
+              subprocess.Popen(["diveos-osd", "3D Camera Lock (F8): ON" if c["camera_lock"] else "3D Camera Lock (F8): OFF"])
+              sys.exit(0)
+
+          if "--apply-now" in sys.argv:
+              c = load_cfg()
+              set_vbox_tablet_state(bool(c.get("camera_lock", False)))
+              sys.exit(0)
+
+          if os.path.exists(PID_FILE):
+              try:
+                  old = int(open(PID_FILE).read().strip())
+                  if old != os.getpid():
+                      os.kill(old, signal.SIGTERM)
+                      time.sleep(0.2)
+              except Exception:
+                  pass
+          open(PID_FILE, "w").write(str(os.getpid()))
+          VirtualMouseDriver().run()
+          EOF
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-mouse-engine
+
+          cat << 'EOF' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mc-mousefix
+          #!/usr/bin/env python3
+          import glob, os, subprocess, sys, time
 
           def patch_mc_options():
               targets = set(glob.glob(os.path.expanduser("~/.local/share/PrismLauncher/instances/*/minecraft/options.txt")))
@@ -394,22 +639,11 @@ jobs:
                   else:
                       open(opt, "w").write("rawMouseInput:false\n")
 
-          def is_game_running():
-              return subprocess.call(["pgrep", "-x", "java"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
-
-          force_gaming = "--gaming" in sys.argv or load_ui_state().get("gaming_mouse", False)
-          apply_x11_pointer_fix(force_gaming or is_game_running())
           patch_mc_options()
-
           if "--watch" in sys.argv:
-              last_state = None
               while True:
                   patch_mc_options()
-                  gm = load_ui_state().get("gaming_mouse", False) or is_game_running()
-                  if gm != last_state:
-                      apply_x11_pointer_fix(gm)
-                      last_state = gm
-                  time.sleep(2)
+                  time.sleep(3)
           EOF
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-mc-mousefix
 
@@ -597,6 +831,7 @@ jobs:
               <keybind key="A-F4"><action name="Close"/></keybind>
               <keybind key="C-A-t"><action name="Execute"><command>diveos-terminal</command></action></keybind>
               <keybind key="C-S-Escape"><action name="Execute"><command>diveos-taskmgr</command></action></keybind>
+              <keybind key="F8"><action name="Execute"><command>diveos-mouse-engine --toggle-lock</command></action></keybind>
             </keyboard>
             <mouse>
               <dragThreshold>1</dragThreshold><doubleClickTime>400</doubleClickTime>
@@ -625,6 +860,7 @@ jobs:
               <item label="DiveShield Antivirus"><action name="Execute"><command>diveos-antivirus</command></action></item>
               <item label="Settings"><action name="Execute"><command>diveos-settings</command></action></item>
               <separator/>
+              <item label="Toggle 3D Camera Mouse Lock (F8)"><action name="Execute"><command>diveos-mouse-engine --toggle-lock</command></action></item>
               <item label="Next Wallpaper"><action name="Execute"><command>diveos-wallpaper-cycle</command></action></item>
               <item label="Lock / Unlock Desktop Icons"><action name="Execute"><command>diveos-icon-lock</command></action></item>
               <item label="Toggle Mobile Support"><action name="Execute"><command>diveos-mobile-toggle</command></action></item>
@@ -1265,7 +1501,6 @@ jobs:
                   self.show_vault()
 
           if "--guard" in sys.argv:
-              import time
               seen = set()
               while True:
                   for wd in (os.path.expanduser("~/Downloads"), "/tmp"):
@@ -1421,7 +1656,7 @@ jobs:
               def get_prism(self, fmt):
                   def work():
                       subprocess.run(["diveos-mc-persist"], check=False)
-                      subprocess.run(["diveos-mc-mousefix", "--gaming"], check=False)
+                      subprocess.run(["diveos-mc-mousefix"], check=False)
                       dl, appd = os.path.expanduser("~/Downloads"), os.path.expanduser("~/Applications")
                       os.makedirs(dl, exist_ok=True); os.makedirs(appd, exist_ok=True)
                       url, fname = None, None
@@ -1455,7 +1690,7 @@ jobs:
                       elif dest.endswith(".AppImage"):
                           os.chmod(dest, 0o755)
                           wrap = os.path.join(appd, "launch-prism.sh")
-                          open(wrap, "w").write(f"#!/bin/bash\ndiveos-mc-persist\ndiveos-mc-mousefix --gaming\nexport LIBGL_ALWAYS_SOFTWARE=1\nexport QT_QUICK_BACKEND=software\nexport QT_QPA_PLATFORM=xcb\nexec '{dest}' --appimage-extract-and-run \"$@\"\n")
+                          open(wrap, "w").write(f"#!/bin/bash\ndiveos-mc-persist\ndiveos-mc-mousefix\nexport LIBGL_ALWAYS_SOFTWARE=1\nexport QT_QUICK_BACKEND=software\nexport QT_QPA_PLATFORM=xcb\nexec '{dest}' --appimage-extract-and-run \"$@\"\n")
                           os.chmod(wrap, 0o755)
                           self.pin_desktop(name="Prism Launcher", cmd=wrap, icon="applications-games")
                           self.set_status("Prism Launcher installed! Launching...")
@@ -1602,7 +1837,8 @@ jobs:
                       "Sound & Audio": self.page_sound,
                       "Time & Date": self.page_time,
                       "Display & Network": self.page_display_net,
-                      "Minecraft & Input": self.page_mc,
+                      "Mouse & Camera": self.page_mouse_engine,
+                      "Minecraft & Storage": self.page_mc,
                       "Storage & Optimizer": self.page_storage,
                       "Mobile Support": self.page_mobile,
                   }
@@ -1869,10 +2105,10 @@ jobs:
                       DiveButton(br, text=lbl, command=lambda x=v: (vs.set(x), self.set_vol(x)), bg=p["side"], fg=p["text"], padx=10, pady=5).pack(side="left", padx=(0, 6))
 
                   c2, p = self.card()
-                  tk.Label(c2, text="Audio Diagnostics & Mixer (320ms VM Buffer)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  tk.Label(c2, text="Audio Diagnostics & Mixer (480ms Smooth VM Buffer)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
                   ar = tk.Frame(c2, bg=p["card"]); ar.pack(anchor="w")
                   DiveButton(ar, text="Play Test Sound", command=self.play_test_chime, bg="#10b981", fg="#ffffff").pack(side="left", padx=(0, 8))
-                  DiveButton(ar, text="Restart Sound Engine", command=lambda: (subprocess.Popen(["bash", "-c", "pulseaudio -k; sleep 0.2; pulseaudio --start --exit-idle-time=-1"]), subprocess.Popen(["diveos-osd", "PulseAudio Restarted (320ms Smooth Buffer)"])), bg=p["acc"], fg="#ffffff").pack(side="left", padx=(0, 8))
+                  DiveButton(ar, text="Restart Sound Engine", command=lambda: (subprocess.Popen(["bash", "-c", "pulseaudio -k; sleep 0.2; pulseaudio --start --exit-idle-time=-1"]), subprocess.Popen(["diveos-osd", "PulseAudio Restarted (480ms Smooth Buffer)"])), bg=p["acc"], fg="#ffffff").pack(side="left", padx=(0, 8))
                   DiveButton(ar, text="Open Volume Mixer", command=lambda: subprocess.Popen(["pavucontrol"]), bg=p["side"], fg=p["text"]).pack(side="left")
 
                   c3, p = self.card()
@@ -2000,25 +2236,53 @@ jobs:
                       DiveButton(dr, text=lbl, command=lambda x=d: (self.state.update({"mobile_device": x}), save_ui_state(self.state), subprocess.run(["diveos-mobile-toggle", "--on"]) if en else None, self.open_tab("Mobile Support")),
                                  bg=p["acc"] if dev == d else p["side"], fg="#ffffff" if dev == d else p["text"]).pack(side="left", padx=(0, 10))
 
-              def toggle_gaming_mouse(self):
-                  gm = not bool(self.state.get("gaming_mouse", False))
-                  self.state["gaming_mouse"] = gm
-                  save_ui_state(self.state)
-                  subprocess.run(["diveos-mc-mousefix", "--gaming"] if gm else ["diveos-mc-mousefix"])
-                  subprocess.Popen(["diveos-osd", "Gaming Mouse Mode (VM Tablet Disabled): ON" if gm else "Gaming Mouse Mode: AUTO"])
-                  self.open_tab("Minecraft & Input")
+              def page_mouse_engine(self):
+                  p = get_palette(self.state)
+                  mcfg_p = os.path.join(CFG_DIR, "mouse_engine.json")
+                  mcfg = json.load(open(mcfg_p)) if os.path.exists(mcfg_p) else {"desktop_speed": 1.0, "camera_sens": 0.65, "smoothing": 0.22, "anti_spin": True, "camera_lock": False}
+
+                  def save_m():
+                      json.dump(mcfg, open(mcfg_p, "w"), indent=2)
+                      subprocess.Popen(["diveos-mouse-engine", "--apply-now"])
+
+                  tk.Label(self.content, text="DiveOS Custom Mouse & 3D Camera Engine", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 6))
+
+                  c1, p = self.card()
+                  tk.Label(c1, text="3D Camera Lock & Anti-Spin Filter (Hotkey: F8)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
+                  r1 = tk.Frame(c1, bg=p["card"]); r1.pack(anchor="w")
+                  lk = bool(mcfg.get("camera_lock", False))
+                  asp = bool(mcfg.get("anti_spin", True))
+                  DiveButton(r1, text="3D Camera Lock: ON" if lk else "3D Camera Lock: OFF",
+                             command=lambda: (mcfg.update({"camera_lock": not lk}), save_m(), self.open_tab("Mouse & Camera")),
+                             bg="#10b981" if lk else p["side"], fg="#ffffff" if lk else p["text"]).pack(side="left", padx=(0, 8))
+                  DiveButton(r1, text="Anti-Spin Spike Guard: ON" if asp else "Anti-Spin Spike Guard: OFF",
+                             command=lambda: (mcfg.update({"anti_spin": not asp}), save_m(), self.open_tab("Mouse & Camera")),
+                             bg=p["acc"] if asp else p["side"], fg="#ffffff" if asp else p["text"]).pack(side="left", padx=(0, 8))
+                  DiveButton(r1, text="Restart Mouse Driver",
+                             command=lambda: (subprocess.Popen(["diveos-mouse-engine"]), subprocess.Popen(["diveos-osd", "DiveOS Custom Mouse Driver Restarted"])),
+                             bg=p["side"], fg=p["text"]).pack(side="left")
+
+                  c2, p = self.card()
+                  tk.Label(c2, text="Custom Sensitivity & Camera Smoothing", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 4))
+                  tk.Label(c2, text="3D Camera Sensitivity (Minecraft / FPS Look):", fg=p["sub"], bg=p["card"], font=("Sans", 9)).pack(anchor="w")
+                  cs = tk.Scale(c2, from_=0.10, to=2.00, resolution=0.05, orient="horizontal", bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0)
+                  cs.set(mcfg.get("camera_sens", 0.65)); cs.pack(fill="x", pady=(0, 6))
+
+                  tk.Label(c2, text="Desktop Cursor Speed:", fg=p["sub"], bg=p["card"], font=("Sans", 9)).pack(anchor="w")
+                  ds = tk.Scale(c2, from_=0.30, to=2.50, resolution=0.05, orient="horizontal", bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0)
+                  ds.set(mcfg.get("desktop_speed", 1.0)); ds.pack(fill="x", pady=(0, 6))
+
+                  tk.Label(c2, text="Camera Motion Smoothing (0.00 = Raw 1:1, 0.45 = Ultra Smooth):", fg=p["sub"], bg=p["card"], font=("Sans", 9)).pack(anchor="w")
+                  sm = tk.Scale(c2, from_=0.00, to=0.50, resolution=0.02, orient="horizontal", bg=p["card"], fg=p["text"], troughcolor=p["side"], activebackground=p["acc"], highlightthickness=0)
+                  sm.set(mcfg.get("smoothing", 0.22)); sm.pack(fill="x", pady=(0, 8))
+
+                  DiveButton(c2, text="Apply Mouse & Camera Settings",
+                             command=lambda: (mcfg.update({"camera_sens": cs.get(), "desktop_speed": ds.get(), "smoothing": sm.get()}), save_m(), subprocess.Popen(["diveos-osd", "Mouse & Camera Settings Saved!"])),
+                             bg=p["acc"], fg="#ffffff").pack(anchor="w")
 
               def page_mc(self):
                   p = get_palette(self.state)
-                  tk.Label(self.content, text="Minecraft Mouse Fix & World Storage", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 6))
-                  c0, p = self.card()
-                  tk.Label(c0, text="3D Camera Mouse Fix (Auto-Disables VM USB Tablet During Minecraft)", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
-                  mr = tk.Frame(c0, bg=p["card"]); mr.pack(anchor="w")
-                  gm = bool(self.state.get("gaming_mouse", False))
-                  DiveButton(mr, text="Force Gaming Mouse Mode: ON" if gm else "Force Gaming Mouse Mode: OFF", command=self.toggle_gaming_mouse,
-                             bg="#10b981" if gm else p["side"], fg="#ffffff" if gm else p["text"]).pack(side="left", padx=(0, 8))
-                  DiveButton(mr, text="Patch Minecraft options.txt Now", command=lambda: (subprocess.run(["diveos-mc-mousefix", "--gaming"]), subprocess.Popen(["diveos-osd", "Minecraft Mouse Fix Applied!"])), bg=p["acc"], fg="#ffffff").pack(side="left")
-
+                  tk.Label(self.content, text="Minecraft World Storage & Backups", fg=p["text"], bg=p["bg"], font=("Sans", 16, "bold")).pack(anchor="w", pady=(0, 6))
                   try:
                       st = json.loads(subprocess.getoutput("diveos-mc-persist --status"))
                   except Exception:
@@ -2027,10 +2291,10 @@ jobs:
                   lbl = f"Persistent Disk Active: {st.get('mountpoint')}" if st.get("persistent") else "RAM-Only Live Mode (Attach a virtual disk for permanent saves)"
                   tk.Label(c1, text=lbl, fg="#10b981" if st.get("persistent") else "#f59e0b", bg=p["card"], font=("Sans", 10, "bold")).pack(anchor="w", pady=(0, 6))
                   br = tk.Frame(c1, bg=p["card"]); br.pack(anchor="w")
-                  DiveButton(br, text="Re-Scan Storage", command=lambda: (subprocess.run(["diveos-mc-persist"]), self.open_tab("Minecraft & Input")), bg=p["acc"], fg="#ffffff").pack(side="left", padx=(0, 8))
+                  DiveButton(br, text="Re-Scan Storage", command=lambda: (subprocess.run(["diveos-mc-persist"]), self.open_tab("Minecraft & Storage")), bg=p["acc"], fg="#ffffff").pack(side="left", padx=(0, 8))
                   if st.get("blank_disk"):
                       DiveButton(br, text=f"Format & Enable Disk ({st['blank_disk']} - {st['blank_size']})",
-                                 command=lambda: (subprocess.run(["diveos-mc-persist", "--init-disk"]), self.open_tab("Minecraft & Input")), bg="#10b981", fg="#ffffff").pack(side="left")
+                                 command=lambda: (subprocess.run(["diveos-mc-persist", "--init-disk"]), self.open_tab("Minecraft & Storage")), bg="#10b981", fg="#ffffff").pack(side="left")
 
                   c2, p = self.card()
                   tk.Label(c2, text="Saved Minecraft Worlds", fg=p["text"], bg=p["card"], font=("Sans", 11, "bold")).pack(anchor="w", pady=(0, 6))
@@ -2043,7 +2307,7 @@ jobs:
                       wn = os.path.basename(wp)
                       row = tk.Frame(c2, bg=p["side"], padx=10, pady=6); row.pack(fill="x", pady=2)
                       tk.Label(row, text=wn, fg=p["text"], bg=p["side"], font=("Sans", 9, "bold")).pack(side="left")
-                      DiveButton(row, text="Delete", command=lambda x=wp: (shutil.rmtree(x, ignore_errors=True), self.open_tab("Minecraft & Input")), bg="#dc2626", fg="#ffffff", padx=10, pady=4).pack(side="right", padx=(6, 0))
+                      DiveButton(row, text="Delete", command=lambda x=wp: (shutil.rmtree(x, ignore_errors=True), self.open_tab("Minecraft & Storage")), bg="#dc2626", fg="#ffffff", padx=10, pady=4).pack(side="right", padx=(6, 0))
                       DiveButton(row, text="Backup .zip", command=lambda x=wp, n=wn: (shutil.make_archive(os.path.expanduser(f"~/Downloads/{n}-backup"), "zip", x), subprocess.Popen(["diveos-osd", f"Backed up {n}"])), bg=p["acc"], fg="#ffffff", padx=10, pady=4).pack(side="right")
 
           DiveOSSettings().mainloop()
@@ -2605,6 +2869,10 @@ jobs:
           sudo chown -R user:user /home/user 2>/dev/null || true
           mkdir -p /home/user/Desktop /home/user/Downloads /home/user/Applications
 
+          sudo modprobe uinput 2>/dev/null || true
+          sudo chmod 0666 /dev/uinput /dev/input/event* 2>/dev/null || true
+          diveos-mouse-engine &
+
           (
             sudo systemctl start NetworkManager 2>/dev/null || true
             for iface in $(ls /sys/class/net | grep -v lo); do
@@ -2645,14 +2913,15 @@ jobs:
           printf "LIBGL_ALWAYS_SOFTWARE=1\nQT_QUICK_BACKEND=software\n" >> /etc/environment
 
           if [ -f /etc/pulse/default.pa ]; then
-            sed -i 's/load-module module-udev-detect$/load-module module-udev-detect tsched=0/' /etc/pulse/default.pa
+            sed -i 's/load-module module-udev-detect.*/load-module module-udev-detect tsched=0/' /etc/pulse/default.pa
           fi
 
           /usr/local/bin/diveos-gen-assets
           rm -rf /etc/skel/.mozilla /etc/skel/.cache
           chown -R 1000:1000 /etc/skel
 
-          id -u user >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash -G sudo,audio,video,plugdev,netdev user
+          id -u user >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash -G sudo,audio,video,plugdev,netdev,input user
+          usermod -aG input user || true
           echo "user:live" | chpasswd
           passwd -u user || true
           cp -a /etc/skel/. /home/user/
@@ -2706,5 +2975,5 @@ jobs:
           tag_name: v6.0-latest
           name: DiveOS 6.0 Full ISO
           files: DiveOS-amd64.hybrid.iso
-          overwrite: true
+          overwrite_files: true
           fail_on_unmatched_files: true
