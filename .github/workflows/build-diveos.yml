@@ -5,15 +5,22 @@ on:
 
 jobs:
   build-diveos:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    # Build inside real Debian: on an Ubuntu host live-build assumes an Ubuntu system
+    # and asks Ubuntu's mirror for "bookworm", which does not exist there.
+    container:
+      image: debian:bookworm
+      options: --privileged
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install live-build and ISO dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get update
-          sudo apt-get install -y live-build debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools
+          apt-get update
+          apt-get install -y ca-certificates live-build debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools isolinux syslinux syslinux-common dosfstools
 
       - name: Initialize live-build workspace
         run: |
@@ -783,7 +790,7 @@ jobs:
       - name: Build DiveOS 6.0 ISO
         run: |
           cd diveos-stage
-          sudo lb build
+          lb build
 
       - name: Upload DiveOS 6.0 ISO Artifact
         uses: actions/upload-artifact@v4
