@@ -823,7 +823,13 @@ jobs:
             -H "Content-Type: application/json" \
             -d "{\"tag_name\":\"$TAG\",\"target_commitish\":\"$GITHUB_SHA\",\"name\":\"DiveOS 6.0 (build ${GITHUB_RUN_NUMBER})\",\"body\":\"Bootable DiveOS 6.0 ISO.\"}")
           ID=$(echo "$RELEASE" | jq -r .id)
-          curl -fsS -X POST "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${ID}/assets?name=DiveOS-6.0-amd64.iso" \
+          # --upload-file streams the ISO from disk (--data-binary tried to load it all into memory)
+          if ! curl -fsS -X POST "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${ID}/assets?name=DiveOS-6.0-amd64.iso" \
             -H "Authorization: Bearer $GH_TOKEN" \
             -H "Content-Type: application/octet-stream" \
-            --data-binary @DiveOS-6.0-amd64.iso
+            --upload-file DiveOS-6.0-amd64.iso; then
+            echo "Upload failed, removing the empty release"
+            curl -sS -X DELETE "$API/releases/${ID}" -H "Authorization: Bearer $GH_TOKEN" || true
+            curl -sS -X DELETE "$API/git/refs/tags/${TAG}" -H "Authorization: Bearer $GH_TOKEN" || true
+            exit 1
+          fi
