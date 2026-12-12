@@ -6,6 +6,8 @@ on:
 jobs:
   build-diveos:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write   # needed to create the Release
     # Build inside real Debian: on an Ubuntu host live-build assumes an Ubuntu system
     # and asks Ubuntu's mirror for "bookworm", which does not exist there.
     container:
@@ -13,7 +15,7 @@ jobs:
       options: --privileged
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install live-build and ISO dependencies
         env:
@@ -804,3 +806,24 @@ jobs:
           path: DiveOS-6.0-amd64.iso
           archive: false
           if-no-files-found: error
+
+      # Publishes the ISO to the repo's Releases page (direct .iso download).
+      # GitHub allows at most 2 GiB per release file. The ISO is also kept in the run's Artifacts above.
+      - name: Publish ISO to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get install -y curl jq
+          TAG="v6.0-build${GITHUB_RUN_NUMBER}"
+          API="https://api.github.com/repos/${GITHUB_REPOSITORY}"
+          RELEASE=$(curl -fsS -X POST "$API/releases" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/json" \
+            -d "{\"tag_name\":\"$TAG\",\"target_commitish\":\"$GITHUB_SHA\",\"name\":\"DiveOS 6.0 (build ${GITHUB_RUN_NUMBER})\",\"body\":\"Bootable DiveOS 6.0 ISO.\"}")
+          ID=$(echo "$RELEASE" | jq -r .id)
+          curl -fsS -X POST "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${ID}/assets?name=DiveOS-6.0-amd64.iso" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary @DiveOS-6.0-amd64.iso
