@@ -792,8 +792,15 @@ jobs:
           cd diveos-stage
           lb build
 
-      - name: Upload DiveOS 6.0 ISO Artifact
-        uses: actions/upload-artifact@v4
+      - name: Name the ISO
+        run: |
+          ls -lh diveos-stage/*.iso
+          mv diveos-stage/*.iso DiveOS-6.0-amd64.iso
+
+      # archive: false uploads the single .iso as-is, so you download the .iso itself, not a .zip
+      - name: Upload DiveOS 6.0 ISO
+        uses: actions/upload-artifact@v7
         with:
-          name: DiveOS-6.0-amd64
-          path: diveos-stage/*.iso
+          path: DiveOS-6.0-amd64.iso
+          archive: false
+          if-no-files-found: error
