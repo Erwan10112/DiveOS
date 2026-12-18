@@ -3,6 +3,9 @@ name: Build DiveOS 6.1 ISO
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-diveos:
     runs-on: ubuntu-latest
@@ -254,7 +257,6 @@ jobs:
                               data.update(loaded)
                   except Exception:
                       pass
-              # Terminal can never be removed
               data["removed_apps"] = [a for a in data.get("removed_apps", []) if a != "terminal"]
               return data
 
@@ -462,7 +464,7 @@ jobs:
           EOF_PERSIST
           chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-persist-init
 
-          # 5. Minecraft rawMouseInput auto-patcher (diveos-mc-mousefix - verbatim)
+          # 5. Minecraft rawMouseInput auto-patcher (diveos-mc-mousefix)
           cat << 'EOF_MCFIX' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mc-mousefix
           #!/usr/bin/env python3
           import glob, os, subprocess, sys, time
@@ -1951,9 +1953,33 @@ jobs:
           cd diveos-stage
           lb build
 
-      - name: Upload DiveOS 6.1 ISO Artifact
+      - name: Verify and rename ISO
+        run: |
+          ISO=$(ls diveos-stage/*.iso 2>/dev/null | head -n 1 || true)
+          if [ -z "$ISO" ] || [ ! -s "$ISO" ]; then
+            echo "ERROR: No non-empty ISO file found in diveos-stage/"
+            ls -la diveos-stage/
+            exit 1
+          fi
+          if [ "$ISO" != "diveos-stage/DiveOS-6.1-amd64.iso" ]; then
+            mv "$ISO" diveos-stage/DiveOS-6.1-amd64.iso
+          fi
+          ls -lh diveos-stage/DiveOS-6.1-amd64.iso
+
+      - name: Upload raw ISO artifact (no zip)
         uses: actions/upload-artifact@v7
         with:
-          name: DiveOS-6.1-amd64
-          path: diveos-stage/*.iso
-          compression-level: 0
+          path: diveos-stage/DiveOS-6.1-amd64.iso
+          archive: false
+          if-no-files-found: error
+
+      - name: Publish raw ISO to GitHub Releases
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v6.1.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: DiveOS 6.1 (Build #${{ github.run_number }})
+          body: "Automated DiveOS 6.1 amd64 Live ISO build."
+          files: diveos-stage/DiveOS-6.1-amd64.iso
+          fail_on_unmatched_files: true
+          make_latest: "true"
