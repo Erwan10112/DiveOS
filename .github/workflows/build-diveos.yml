@@ -1,28 +1,19 @@
-name: Build DiveOS 6.0 ISO
+name: Build DiveOS 6.1 ISO
 
 on:
   workflow_dispatch:
 
 jobs:
   build-diveos:
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write   # needed to create the Release
-    # Build inside real Debian: on an Ubuntu host live-build assumes an Ubuntu system
-    # and asks Ubuntu's mirror for "bookworm", which does not exist there.
-    container:
-      image: debian:bookworm
-      options: --privileged
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Install live-build and ISO dependencies
-        env:
-          DEBIAN_FRONTEND: noninteractive
         run: |
-          apt-get update
-          apt-get install -y ca-certificates live-build debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools isolinux syslinux syslinux-common dosfstools
+          sudo apt-get update
+          sudo apt-get install -y live-build debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools
 
       - name: Initialize live-build workspace
         run: |
@@ -33,33 +24,32 @@ jobs:
             --architectures amd64 \
             --archive-areas "main contrib non-free non-free-firmware" \
             --bootappend-live "boot=live components quiet splash username=user" \
-            --iso-application "DiveOS 6.0" \
-            --iso-volume "DIVEOS_6_0"
+            --iso-application "DiveOS 6.1" \
+            --iso-volume "DIVEOS_6_1"
 
       - name: Configure package list
         run: |
           mkdir -p diveos-stage/config/package-lists
-          cat << 'EOF' > diveos-stage/config/package-lists/diveos.list.chroot
+          cat << 'EOF_PKGS' > diveos-stage/config/package-lists/diveos.list.chroot
           xorg
           lightdm
           openbox
           tint2
-          plank
-          picom
-          dunst
-          libnotify-bin
-          dbus-x11
-          arc-theme
-          papirus-icon-theme
-          fonts-noto-core
-          onboard
           pcmanfm
           xfce4-terminal
+          picom
+          unclutter-xfixes
+          dunst
+          libnotify-bin
+          zram-tools
           python3
           python3-tk
           python3-evdev
+          python3-psutil
+          python3-pil
+          python3-pil.imagetk
           xinput
-          xdotool
+          x11-xserver-utils
           pulseaudio
           pavucontrol
           network-manager
@@ -68,40 +58,34 @@ jobs:
           openjdk-17-jre
           libgl1-mesa-dri
           mesa-utils
-          spice-vdagent
-          qemu-guest-agent
-          open-vm-tools-desktop
-          zram-tools
           clamav
           curl
           wget
           unzip
           sudo
           nano
-          EOF
+          EOF_PKGS
 
-      - name: Stage DiveOS 6.0 configuration
+      - name: Stage DiveOS 6.1 configuration
         run: |
-          B=diveos-stage/config/includes.chroot
-          mkdir -p $B/usr/local/bin
-          mkdir -p $B/usr/share/applications
-          mkdir -p $B/etc/X11/xorg.conf.d
-          mkdir -p $B/etc/lightdm/lightdm.conf.d
-          mkdir -p $B/etc/modules-load.d
-          mkdir -p $B/etc/skel/.config/openbox
-          mkdir -p $B/etc/skel/.config/diveos
-          mkdir -p $B/etc/skel/.config/picom
-          mkdir -p $B/etc/skel/.config/tint2
-          mkdir -p $B/etc/skel/.config/dunst
-          mkdir -p $B/etc/skel/.config/gtk-3.0
-          mkdir -p $B/etc/skel/.config/pulse
-          mkdir -p $B/etc/skel/.config/pcmanfm/default
-          mkdir -p $B/etc/skel/.config/plank/dock1/launchers
-          mkdir -p $B/etc/skel/Desktop
+          mkdir -p diveos-stage/config/includes.chroot/usr/local/bin
+          mkdir -p diveos-stage/config/includes.chroot/usr/local/lib/diveos
+          mkdir -p diveos-stage/config/includes.chroot/usr/share/diveos
+          mkdir -p diveos-stage/config/includes.chroot/etc/X11/xorg.conf.d
+          mkdir -p diveos-stage/config/includes.chroot/etc/lightdm/lightdm.conf.d
+          mkdir -p diveos-stage/config/includes.chroot/etc/sysctl.d
+          mkdir -p diveos-stage/config/includes.chroot/etc/default
+          mkdir -p diveos-stage/config/includes.chroot/etc/modules-load.d
+          mkdir -p diveos-stage/config/includes.chroot/etc/skel/.config/openbox
+          mkdir -p diveos-stage/config/includes.chroot/etc/skel/.config/tint2
+          mkdir -p diveos-stage/config/includes.chroot/etc/skel/.config/picom
+          mkdir -p diveos-stage/config/includes.chroot/etc/skel/.config/diveos
+          mkdir -p diveos-stage/config/includes.chroot/etc/skel/.themes/DiveOS-Modern/openbox-3
+          mkdir -p diveos-stage/config/includes.chroot/etc/skel/Desktop
           mkdir -p diveos-stage/config/hooks/live
 
-          # 1. Xorg: software cursor (VM pointer visibility) + touchpad tap-to-click for laptops
-          cat << 'EOF' > $B/etc/X11/xorg.conf.d/20-swcursor.conf
+          # 1. Force Xorg software cursor so pointer stays visible in VirtualBox without Mouse Integration
+          cat << 'EOF_SWCURSOR' > diveos-stage/config/includes.chroot/etc/X11/xorg.conf.d/20-swcursor.conf
           Section "OutputClass"
               Identifier "DiveOS Software Cursor Modesetting"
               MatchDriver "modesetting"
@@ -113,23 +97,355 @@ jobs:
               MatchDriver "vmware"
               Option "SWCursor" "true"
           EndSection
-          EOF
+          EOF_SWCURSOR
 
-          cat << 'EOF' > $B/etc/X11/xorg.conf.d/40-touchpad.conf
-          Section "InputClass"
-              Identifier "DiveOS Touchpad"
-              MatchIsTouchpad "on"
-              MatchDriver "libinput"
-              Option "Tapping" "on"
-              Option "DisableWhileTyping" "on"
-          EndSection
-          EOF
+          # 2. 2 GB RAM Optimization: ZRAM compressed swap & kernel memory tuning
+          cat << 'EOF_ZRAM' > diveos-stage/config/includes.chroot/etc/default/zramswap
+          ALGO=zstd
+          PERCENT=50
+          PRIORITY=100
+          EOF_ZRAM
 
-          # uinput must be loaded for the mouse engine
-          echo "uinput" > $B/etc/modules-load.d/uinput.conf
+          cat << 'EOF_SYSCTL' > diveos-stage/config/includes.chroot/etc/sysctl.d/99-diveos-lowram.conf
+          vm.swappiness=180
+          vm.page-cluster=0
+          vm.vfs_cache_pressure=50
+          vm.dirty_ratio=10
+          vm.dirty_background_ratio=5
+          EOF_SYSCTL
 
-          # 2. Minecraft rawMouseInput auto-patcher (diveos-mc-mousefix)
-          cat << 'EOF' > $B/usr/local/bin/diveos-mc-mousefix
+          cat << 'EOF_UINPUT' > diveos-stage/config/includes.chroot/etc/modules-load.d/uinput.conf
+          uinput
+          EOF_UINPUT
+
+          cat << 'EOF_UNCLUTTER' > diveos-stage/config/includes.chroot/etc/default/unclutter
+          START_UNCLUTTER=false
+          EOF_UNCLUTTER
+
+          # 3. Shared DiveOS core library (config, auth hashing, persistence sync, theme palettes, wallpaper)
+          cat << 'EOF_CORE' > diveos-stage/config/includes.chroot/usr/local/lib/diveos/diveos_core.py
+          import hashlib, hmac, json, os, shutil, subprocess
+
+          HOME = os.environ.get("DIVEOS_HOME") or os.path.expanduser("~")
+          CFG_DIR = os.path.join(HOME, ".config", "diveos")
+          CFG_PATH = os.path.join(CFG_DIR, "settings.json")
+          AUTH_PATH = os.path.join(CFG_DIR, "auth.json")
+          OOBE_FLAG = os.path.join(CFG_DIR, ".oobe_done")
+          WALLPAPER_PATH = os.path.join(CFG_DIR, "wallpaper.png")
+          PERSIST_MOUNT = "/mnt/diveos-persist"
+          PERSIST_CFG_DIR = os.path.join(PERSIST_MOUNT, "diveos-config")
+
+          APP_CATALOG = [
+              {"id": "terminal", "name": "DiveOS Terminal", "desc": "System command shell", "desktop": "DiveOS-Terminal.desktop", "exec": "xfce4-terminal", "icon": "utilities-terminal", "locked": True},
+              {"id": "firefox", "name": "Firefox Browser", "desc": "Web browser", "desktop": "Firefox.desktop", "exec": "firefox-esr", "icon": "firefox-esr", "locked": False},
+              {"id": "prism", "name": "Prism Launcher", "desc": "Minecraft launcher", "desktop": "PrismLauncher.desktop", "exec": "/usr/local/bin/prismlauncher", "icon": "applications-games", "locked": False},
+              {"id": "diveshield", "name": "DiveShield Antivirus", "desc": "On-demand ClamAV scanner", "desktop": "DiveShield.desktop", "exec": "/usr/local/bin/diveshield", "icon": "security-high", "locked": False},
+              {"id": "files", "name": "File Manager", "desc": "Lightweight file browser", "desktop": "File-Manager.desktop", "exec": "pcmanfm", "icon": "system-file-manager", "locked": False},
+              {"id": "taskmgr", "name": "Task Manager", "desc": "CPU, RAM & process monitor", "desktop": "Task-Manager.desktop", "exec": "/usr/local/bin/diveos-taskmgr", "icon": "utilities-system-monitor", "locked": False},
+          ]
+
+          PERF_PRESETS = {
+              "ultralight": {
+                  "label": "Ultra-Light (2 GB RAM / Old PC)",
+                  "anim_level": "off",
+                  "draw_contents": False,
+                  "fade_windows": False,
+                  "window_shadows": False,
+                  "round_corners": False,
+                  "animate_iconify": False,
+                  "poll_ms": 2500,
+              },
+              "balanced": {
+                  "label": "Balanced (Recommended)",
+                  "anim_level": "fast",
+                  "draw_contents": True,
+                  "fade_windows": False,
+                  "window_shadows": False,
+                  "round_corners": True,
+                  "animate_iconify": False,
+                  "poll_ms": 1500,
+              },
+              "quality": {
+                  "label": "Quality (Modern PC / Fast Phone)",
+                  "anim_level": "rich",
+                  "draw_contents": True,
+                  "fade_windows": True,
+                  "window_shadows": True,
+                  "round_corners": True,
+                  "animate_iconify": True,
+                  "poll_ms": 1000,
+              },
+          }
+
+          ANIM_PRESETS = {
+              "off": {"label": "Off / Instant (Fastest)", "draw_contents": False, "fade_windows": False, "window_shadows": False, "round_corners": False, "animate_iconify": False, "fade_delta": 0, "ui_ms": 0},
+              "fast": {"label": "Fast (Optimized Drag)", "draw_contents": True, "fade_windows": False, "window_shadows": False, "round_corners": True, "animate_iconify": False, "fade_delta": 0, "ui_ms": 0},
+              "smooth": {"label": "Smooth (Win/Mac Feel)", "draw_contents": True, "fade_windows": True, "window_shadows": False, "round_corners": True, "animate_iconify": True, "fade_delta": 10, "ui_ms": 90},
+              "rich": {"label": "Rich (Cleanest Visuals)", "draw_contents": True, "fade_windows": True, "window_shadows": True, "round_corners": True, "animate_iconify": True, "fade_delta": 8, "ui_ms": 140},
+          }
+
+          ACCENT_SWATCHES = [
+              ("Blue", "#2563eb"),
+              ("Purple", "#7c3aed"),
+              ("Emerald", "#059669"),
+              ("Rose", "#e11d48"),
+              ("Amber", "#d97706"),
+              ("Cyan", "#0891b2"),
+          ]
+
+          WALLPAPERS = {
+              "Ocean": ((11, 24, 52), (18, 72, 128), (56, 189, 248)),
+              "Midnight": ((15, 23, 42), (30, 41, 59), (71, 85, 105)),
+              "Aurora": ((10, 30, 35), (16, 86, 82), (99, 102, 241)),
+              "Sunset": ((35, 18, 52), (134, 46, 99), (245, 158, 11)),
+              "Minimal": ((24, 24, 27), (39, 39, 42), (63, 63, 70)),
+          }
+
+          DEFAULT_CFG = {
+              "theme_mode": "dark",
+              "accent_color": "#2563eb",
+              "button_shape": "rounded",
+              "corner_radius": 10,
+              "font_scale": "normal",
+              "wallpaper_style": "Ocean",
+              "perf_mode": "balanced",
+              "anim_level": "fast",
+              "draw_contents": True,
+              "fade_windows": False,
+              "window_shadows": False,
+              "round_corners": True,
+              "animate_iconify": False,
+              "mobile_mode": False,
+              "removed_apps": [],
+              "sensitivity": 1.0,
+              "smoothing": 0.25,
+              "max_delta": 140,
+          }
+
+          def ensure_dirs():
+              os.makedirs(CFG_DIR, exist_ok=True)
+
+          def load_cfg():
+              ensure_dirs()
+              data = dict(DEFAULT_CFG)
+              if os.path.exists(CFG_PATH):
+                  try:
+                      with open(CFG_PATH, "r", encoding="utf-8") as f:
+                          loaded = json.load(f)
+                          if isinstance(loaded, dict):
+                              data.update(loaded)
+                  except Exception:
+                      pass
+              # Terminal can never be removed
+              data["removed_apps"] = [a for a in data.get("removed_apps", []) if a != "terminal"]
+              return data
+
+          def save_cfg(cfg):
+              ensure_dirs()
+              cfg = dict(cfg)
+              cfg["removed_apps"] = [a for a in cfg.get("removed_apps", []) if a != "terminal"]
+              with open(CFG_PATH, "w", encoding="utf-8") as f:
+                  json.dump(cfg, f, indent=2)
+              sync_to_persist()
+
+          def is_oobe_done():
+              return os.path.exists(OOBE_FLAG) or os.path.exists(os.path.join(PERSIST_CFG_DIR, ".oobe_done"))
+
+          def mark_oobe_done():
+              ensure_dirs()
+              with open(OOBE_FLAG, "w", encoding="utf-8") as f:
+                  f.write("done\n")
+              sync_to_persist()
+
+          def reset_oobe():
+              for p in (OOBE_FLAG, os.path.join(PERSIST_CFG_DIR, ".oobe_done")):
+                  try:
+                      if os.path.exists(p):
+                          os.remove(p)
+                  except Exception:
+                      pass
+
+          def load_auth():
+              ensure_dirs()
+              if os.path.exists(AUTH_PATH):
+                  try:
+                      with open(AUTH_PATH, "r", encoding="utf-8") as f:
+                          return json.load(f)
+                  except Exception:
+                      pass
+              return {"password_enabled": False}
+
+          def set_password(password):
+              ensure_dirs()
+              salt = os.urandom(16)
+              digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 120000)
+              data = {
+                  "password_enabled": True,
+                  "salt": salt.hex(),
+                  "hash": digest.hex(),
+              }
+              with open(AUTH_PATH, "w", encoding="utf-8") as f:
+                  json.dump(data, f, indent=2)
+              try:
+                  os.chmod(AUTH_PATH, 0o600)
+              except Exception:
+                  pass
+              sync_to_persist()
+
+          def clear_password():
+              ensure_dirs()
+              with open(AUTH_PATH, "w", encoding="utf-8") as f:
+                  json.dump({"password_enabled": False}, f, indent=2)
+              try:
+                  os.chmod(AUTH_PATH, 0o600)
+              except Exception:
+                  pass
+              sync_to_persist()
+
+          def verify_password(password):
+              auth = load_auth()
+              if not auth.get("password_enabled"):
+                  return True
+              try:
+                  salt = bytes.fromhex(auth["salt"])
+                  expected = bytes.fromhex(auth["hash"])
+                  actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 120000)
+                  return hmac.compare_digest(actual, expected)
+              except Exception:
+                  return False
+
+          def sync_to_persist():
+              if os.path.ismount(PERSIST_MOUNT):
+                  try:
+                      os.makedirs(PERSIST_CFG_DIR, exist_ok=True)
+                      for fname in ("settings.json", "auth.json", ".oobe_done"):
+                          src = os.path.join(CFG_DIR, fname)
+                          if os.path.exists(src):
+                              shutil.copy2(src, os.path.join(PERSIST_CFG_DIR, fname))
+                  except Exception:
+                      pass
+
+          def hex_adjust(h, factor=1.15):
+              try:
+                  h = h.lstrip("#")
+                  if len(h) != 6:
+                      return "#2563eb"
+                  r = max(0, min(255, int(int(h[0:2], 16) * factor)))
+                  g = max(0, min(255, int(int(h[2:4], 16) * factor)))
+                  b = max(0, min(255, int(int(h[4:6], 16) * factor)))
+                  return f"#{r:02x}{g:02x}{b:02x}"
+              except Exception:
+                  return "#2563eb"
+
+          def palette(cfg):
+              accent = cfg.get("accent_color", "#2563eb")
+              if not (accent.startswith("#") and len(accent) == 7):
+                  accent = "#2563eb"
+              if cfg.get("theme_mode") == "light":
+                  return {
+                      "bg": "#f3f4f6",
+                      "sidebar": "#e9edf3",
+                      "card": "#ffffff",
+                      "card_alt": "#f8fafc",
+                      "border": "#d6dce5",
+                      "text": "#111827",
+                      "muted": "#64748b",
+                      "accent": accent,
+                      "accent_hover": hex_adjust(accent, 0.88),
+                      "btn_fg": "#ffffff",
+                      "danger": "#dc2626",
+                      "success": "#059669",
+                      "warn": "#d97706",
+                      "entry_bg": "#ffffff",
+                  }
+              return {
+                  "bg": "#111318",
+                  "sidebar": "#171a21",
+                  "card": "#1e222b",
+                  "card_alt": "#262b36",
+                  "border": "#303644",
+                  "text": "#f3f4f6",
+                  "muted": "#9ca3af",
+                  "accent": accent,
+                  "accent_hover": hex_adjust(accent, 1.16),
+                  "btn_fg": "#ffffff",
+                  "danger": "#ef4444",
+                  "success": "#10b981",
+                  "warn": "#f59e0b",
+                  "entry_bg": "#14171f",
+              }
+
+          def font_sizes(cfg):
+              if cfg.get("font_scale") == "large":
+                  return {"h1": 20, "h2": 14, "body": 11, "small": 10}
+              return {"h1": 18, "h2": 12, "body": 10, "small": 9}
+
+          def generate_wallpaper(style="Ocean", out_path=WALLPAPER_PATH, w=1280, h=720):
+              ensure_dirs()
+              c1, c2, c3 = WALLPAPERS.get(style, WALLPAPERS["Ocean"])
+              try:
+                  from PIL import Image
+                  small_w, small_h = 320, 180
+                  img = Image.new("RGB", (small_w, small_h))
+                  px = img.load()
+                  for y in range(small_h):
+                      fy = y / max(1, small_h - 1)
+                      for x in range(small_w):
+                          fx = x / max(1, small_w - 1)
+                          t1 = max(0.0, min(1.0, 0.55 * fx + 0.45 * fy))
+                          t2 = max(0.0, min(1.0, (fx * fy) ** 1.35))
+                          r = int(c1[0] * (1 - t1) + c2[0] * t1)
+                          g = int(c1[1] * (1 - t1) + c2[1] * t1)
+                          b = int(c1[2] * (1 - t1) + c2[2] * t1)
+                          r = int(r * (1 - t2 * 0.55) + c3[0] * (t2 * 0.55))
+                          g = int(g * (1 - t2 * 0.55) + c3[1] * (t2 * 0.55))
+                          b = int(b * (1 - t2 * 0.55) + c3[2] * (t2 * 0.55))
+                          px[x, y] = (max(0, min(255, r)), max(0, min(255, g)), max(0, min(255, b)))
+                  img.resize((w, h), Image.BILINEAR).save(out_path, "PNG")
+                  return out_path
+              except Exception:
+                  return None
+
+          def apply_prefs_now(startup=False):
+              cmd = ["/usr/local/bin/diveos-apply-prefs"]
+              if startup:
+                  cmd.append("--startup")
+              subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          EOF_CORE
+
+          # 4. Persistence helper (mounts optional DIVEOS_DATA virtual disk if attached)
+          cat << 'EOF_PERSIST' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-persist-init
+          #!/usr/bin/env bash
+          MNT="/mnt/diveos-persist"
+          if [ -e /dev/disk/by-label/DIVEOS_DATA ]; then
+            sudo mkdir -p "$MNT"
+            if ! mountpoint -q "$MNT"; then
+              sudo mount /dev/disk/by-label/DIVEOS_DATA "$MNT" 2>/dev/null || true
+            fi
+            if mountpoint -q "$MNT"; then
+              sudo mkdir -p "$MNT/diveos-config" "$MNT/PrismLauncher"
+              sudo chown -R "$USER:$USER" "$MNT/diveos-config" "$MNT/PrismLauncher" 2>/dev/null || true
+              mkdir -p "$HOME/.config/diveos"
+              for f in settings.json auth.json .oobe_done; do
+                if [ -f "$MNT/diveos-config/$f" ] && [ ! -f "$HOME/.config/diveos/$f" ]; then
+                  cp -f "$MNT/diveos-config/$f" "$HOME/.config/diveos/$f"
+                fi
+              done
+              mkdir -p "$HOME/.local/share"
+              if [ ! -L "$HOME/.local/share/PrismLauncher" ] && [ -d "$MNT/PrismLauncher" ]; then
+                if [ -d "$HOME/.local/share/PrismLauncher" ]; then
+                  cp -rn "$HOME/.local/share/PrismLauncher/"* "$MNT/PrismLauncher/" 2>/dev/null || true
+                  rm -rf "$HOME/.local/share/PrismLauncher"
+                fi
+                ln -s "$MNT/PrismLauncher" "$HOME/.local/share/PrismLauncher"
+              fi
+            fi
+          fi
+          EOF_PERSIST
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-persist-init
+
+          # 5. Minecraft rawMouseInput auto-patcher (diveos-mc-mousefix - verbatim)
+          cat << 'EOF_MCFIX' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mc-mousefix
           #!/usr/bin/env python3
           import glob, os, subprocess, sys, time
 
@@ -158,53 +474,29 @@ jobs:
           if "--watch" in sys.argv:
               while True:
                   patch_mc_options()
-                  time.sleep(5)
-          EOF
-          chmod +x $B/usr/local/bin/diveos-mc-mousefix
+                  time.sleep(3)
+          EOF_MCFIX
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-mc-mousefix
 
-          # 3. DiveOS Mouse Engine: event-driven (no polling), pass-through by default,
-          #    smoothing only while the F8 3D camera lock is ON
-          cat << 'EOF' > $B/usr/local/bin/diveos-mouse-engine
+          # 6. DiveOS Mouse Engine (/dev/uinput smoothing, anti-spin guard, F8 3D lock)
+          cat << 'EOF_MOUSE' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mouse-engine
           #!/usr/bin/env python3
-          import json, os, selectors, subprocess, sys, time
+          import json, os, subprocess, sys, time
           import evdev
           from evdev import UInput, ecodes as e
 
-          # Runs as root through sudo, so read the real user's settings, not /root's
-          HOME = os.path.expanduser("~" + (os.environ.get("SUDO_USER") or ""))
-          CFG_PATH = os.path.join(HOME, ".config", "diveos", "settings.json")
+          USER_HOME = os.environ.get("DIVEOS_HOME") or "/home/user"
+          CFG_PATH = os.path.join(USER_HOME, ".config", "diveos", "settings.json")
           LOCK_FILE = "/tmp/diveos-cam-lock"
-          DEFAULTS = {"sensitivity": 1.0, "smoothing": 0.25, "max_delta": 140}
-
-          BUTTONS = [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE, e.BTN_SIDE, e.BTN_EXTRA]
-          CAPS = {
-              e.EV_REL: [e.REL_X, e.REL_Y, e.REL_WHEEL, e.REL_HWHEEL],
-              e.EV_KEY: BUTTONS,
-          }
 
           def load_cfg():
-              cfg = dict(DEFAULTS)
+              default = {"sensitivity": 1.0, "smoothing": 0.25, "max_delta": 140}
               try:
                   with open(CFG_PATH) as f:
-                      cfg.update(json.load(f))
+                      default.update(json.load(f))
               except Exception:
                   pass
-              return cfg
-
-          def notify(msg):
-              try:
-                  subprocess.run(["notify-send", "DiveOS Mouse Engine", msg], check=False)
-              except Exception:
-                  pass
-
-          def toggle_lock():
-              if os.path.exists(LOCK_FILE):
-                  os.remove(LOCK_FILE)
-                  notify("3D Camera Lock: OFF")
-              else:
-                  with open(LOCK_FILE, "w") as f:
-                      f.write("1")
-                  notify("3D Camera Lock: ON")
+              return default
 
           def disable_vm_tablet():
               try:
@@ -215,621 +507,1449 @@ jobs:
               except Exception:
                   pass
 
-          def find_mice():
-              found = []
-              for path in evdev.list_devices():
-                  try:
-                      dev = evdev.InputDevice(path)
-                  except OSError:
-                      continue
-                  caps = dev.capabilities()
-                  is_mouse = e.EV_REL in caps and e.BTN_LEFT in caps.get(e.EV_KEY, [])
-                  if is_mouse and "DiveOS" not in dev.name:
-                      found.append(dev)
-                  else:
-                      dev.close()
-              return found
+          if "--toggle-lock" in sys.argv:
+              if os.path.exists(LOCK_FILE):
+                  os.remove(LOCK_FILE)
+                  disable_vm_tablet()
+                  subprocess.run(["notify-send", "DiveOS Mouse Engine", "3D Camera Lock: OFF"], check=False)
+              else:
+                  with open(LOCK_FILE, "w") as f:
+                      f.write("1")
+                  disable_vm_tablet()
+                  subprocess.run(["notify-send", "DiveOS Mouse Engine", "3D Camera Lock: ON"], check=False)
+              sys.exit(0)
 
-          class Shaper:
-              def __init__(self):
-                  self.sm = {e.REL_X: 0.0, e.REL_Y: 0.0}
-                  self.carry = {e.REL_X: 0.0, e.REL_Y: 0.0}
-                  self.sens, self.alpha, self.limit, self.locked = 1.0, 0.25, 140, False
-                  self.refresh()
-
-              def refresh(self):
-                  try:
-                      cfg = load_cfg()
-                      self.sens = float(cfg.get("sensitivity", 1.0))
-                      self.alpha = max(0.0, min(0.9, float(cfg.get("smoothing", 0.25))))
-                      self.limit = max(1, int(cfg.get("max_delta", 140)))
-                  except Exception:
-                      pass
-                  self.locked = os.path.exists(LOCK_FILE)
-
-              def shape(self, code, raw):
-                  # Spike guard clamps instead of dropping, so there are no stutters
-                  v = max(-self.limit, min(self.limit, raw)) * self.sens
-                  if self.locked and self.alpha > 0.0:
-                      self.sm[code] = self.alpha * self.sm[code] + (1.0 - self.alpha) * v
-                      v = self.sm[code]
-                  v += self.carry[code]
-                  out = int(round(v))
-                  self.carry[code] = v - out
-                  return out
-
-          def main():
-              if "--toggle-lock" in sys.argv:
-                  toggle_lock()
-                  return
-
+          disable_vm_tablet()
+          devices = []
+          for p in evdev.list_devices():
               try:
-                  os.nice(-10)
-              except OSError:
+                  d = evdev.InputDevice(p)
+                  if "diveos virtual mouse" in (d.name or "").lower():
+                      continue
+                  caps = d.capabilities()
+                  if e.EV_REL in caps and e.BTN_LEFT in caps.get(e.EV_KEY, []):
+                      os.set_blocking(d.fd, False)
+                      try:
+                          d.grab()
+                      except Exception:
+                          pass
+                      devices.append(d)
+              except Exception:
                   pass
 
-              mice = []
-              for _ in range(40):
-                  mice = find_mice()
-                  if mice:
-                      break
-                  time.sleep(0.5)
-              if not mice:
-                  return  # no relative mouse: leave the tablet/touchpad alone
+          if not devices:
+              sys.exit(0)
 
-              ui = UInput(CAPS, name="DiveOS Virtual Mouse")
-              sel = selectors.DefaultSelector()
-              for m in mice:
+          cap = {
+              e.EV_REL: [e.REL_X, e.REL_Y, e.REL_WHEEL],
+              e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE],
+          }
+          ui = UInput(cap, name="DiveOS Virtual Mouse")
+          sx, sy = 0.0, 0.0
+          last_cfg_check = 0.0
+          cfg = load_cfg()
+
+          while True:
+              now = time.time()
+              if now - last_cfg_check > 1.5:
+                  cfg = load_cfg()
+                  last_cfg_check = now
+              locked = os.path.exists(LOCK_FILE)
+              for m in devices:
                   try:
-                      m.grab()
-                  except OSError:
-                      m.close()
-                      continue
-                  sel.register(m, selectors.EVENT_READ)
-              if not sel.get_map():
-                  return
-
-              disable_vm_tablet()
-              shaper = Shaper()
-              last = time.monotonic()
-
-              while sel.get_map():
-                  for key, _ in sel.select(timeout=0.5):
-                      dev = key.fileobj
-                      try:
-                          for ev in dev.read():
-                              if ev.type == e.EV_REL:
-                                  if ev.code in (e.REL_X, e.REL_Y):
-                                      out = shaper.shape(ev.code, ev.value)
-                                      if out:
-                                          ui.write(e.EV_REL, ev.code, out)
-                                  elif ev.code in (e.REL_WHEEL, e.REL_HWHEEL):
-                                      ui.write(e.EV_REL, ev.code, ev.value)
-                              elif ev.type == e.EV_KEY and ev.code in BUTTONS:
-                                  ui.write(e.EV_KEY, ev.code, ev.value)
-                              elif ev.type == e.EV_SYN and ev.code == e.SYN_REPORT:
-                                  ui.syn()
-                      except BlockingIOError:
-                          pass
-                      except OSError:
-                          sel.unregister(dev)
-                  now = time.monotonic()
-                  if now - last > 0.5:
-                      shaper.refresh()
-                      last = now
-
-          if __name__ == "__main__":
-              main()
-          EOF
-          chmod +x $B/usr/local/bin/diveos-mouse-engine
-
-          # 4. DiveOS Settings Control Center (Appearance tab now actually applies)
-          cat << 'EOF' > $B/usr/local/bin/diveos-settings
-          #!/usr/bin/env python3
-          import json, os, re, tkinter as tk
-          from tkinter import ttk, messagebox
-
-          CFG_DIR = os.path.expanduser("~/.config/diveos")
-          CFG_PATH = os.path.join(CFG_DIR, "settings.json")
-          GTK_CSS = os.path.expanduser("~/.config/gtk-3.0/gtk.css")
-          HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
-          os.makedirs(CFG_DIR, exist_ok=True)
-
-          def load_cfg():
-              data = {
-                  "sensitivity": 1.0,
-                  "smoothing": 0.25,
-                  "max_delta": 140,
-                  "accent_color": "#2563eb",
-                  "button_shape": "rounded",
-                  "corner_radius": 10
-              }
-              if os.path.exists(CFG_PATH):
-                  try:
-                      with open(CFG_PATH) as f:
-                          data.update(json.load(f))
+                      for ev in m.read():
+                          if ev.type == e.EV_REL and ev.code in (e.REL_X, e.REL_Y):
+                              val = ev.value
+                              limit = int(cfg.get("max_delta", 140))
+                              if locked and abs(val) > limit:
+                                  continue
+                              if abs(val) > max(limit, 240):
+                                  continue
+                              sens = float(cfg.get("sensitivity", 1.0))
+                              alpha = max(0.0, min(0.9, float(cfg.get("smoothing", 0.25))))
+                              if ev.code == e.REL_X:
+                                  sx = alpha * sx + (1.0 - alpha) * (val * sens)
+                                  out_v = int(round(sx))
+                                  sx -= out_v
+                              else:
+                                  sy = alpha * sy + (1.0 - alpha) * (val * sens)
+                                  out_v = int(round(sy))
+                                  sy -= out_v
+                              if out_v != 0:
+                                  ui.write(e.EV_REL, ev.code, out_v)
+                          else:
+                              ui.write(ev.type, ev.code, ev.value)
+                      ui.syn()
+                  except BlockingIOError:
+                      pass
                   except Exception:
                       pass
-              return data
+              time.sleep(0.002)
+          EOF_MOUSE
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-mouse-engine
 
-          def apply_theme(cfg):
-              radius = {"square": 0, "pill": 999}.get(cfg["button_shape"], cfg["corner_radius"])
-              accent = cfg["accent_color"]
-              css = (
-                  "@define-color theme_selected_bg_color %s;\n"
-                  "@define-color theme_selected_fg_color #ffffff;\n"
-                  "button, entry { border-radius: %dpx; }\n" % (accent, radius)
-              )
-              os.makedirs(os.path.dirname(GTK_CSS), exist_ok=True)
-              with open(GTK_CSS, "w") as f:
-                  f.write(css)
+          # 7. Mobile Mode mini top-right mouse hide/show toggle button
+          cat << 'EOF_MOBILE_BTN' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-cursor-btn
+          #!/usr/bin/env python3
+          import atexit, signal, subprocess, sys, tkinter as tk
+          sys.path.insert(0, "/usr/local/lib/diveos")
+          from diveos_core import load_cfg, palette
 
           cfg = load_cfg()
+          pal = palette(cfg)
           root = tk.Tk()
-          root.title("DiveOS 6.0 Settings")
-          root.geometry("520x380")
-          root.configure(bg="#111827")
+          root.title("DiveOSCursorBtn")
+          root.overrideredirect(True)
+          root.attributes("-topmost", True)
+          sw = root.winfo_screenwidth()
+          btn_w, btn_h = 104, 30
+          root.geometry(f"{btn_w}x{btn_h}+{max(4, sw - btn_w - 10)}+10")
+          root.configure(bg=pal["border"])
+
+          state = {"hidden": False, "proc": None}
+
+          def restore_cursor():
+              p = state.get("proc")
+              if p is not None and p.poll() is None:
+                  try:
+                      p.terminate()
+                      p.wait(timeout=0.5)
+                  except Exception:
+                      pass
+              state["proc"] = None
+              subprocess.run(["pkill", "-x", "unclutter"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+          def cleanup(*_):
+              restore_cursor()
+              try:
+                  root.destroy()
+              except Exception:
+                  pass
+              sys.exit(0)
+
+          atexit.register(restore_cursor)
+          signal.signal(signal.SIGTERM, cleanup)
+          signal.signal(signal.SIGINT, cleanup)
+
+          def toggle():
+              if not state["hidden"]:
+                  # First press hides the mouse cursor globally
+                  restore_cursor()
+                  try:
+                      state["proc"] = subprocess.Popen(
+                          ["unclutter", "--start-hidden", "--timeout", "0", "--jitter", "99999", "--ignore-buttons", "1,2,3,4,5,6,7"],
+                          stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL,
+                      )
+                  except Exception:
+                      pass
+                  state["hidden"] = True
+                  btn.configure(text="Cursor: OFF", bg=pal["accent"], fg="#ffffff", activebackground=pal["accent_hover"])
+              else:
+                  # Next press brings the mouse cursor back immediately
+                  restore_cursor()
+                  state["hidden"] = False
+                  btn.configure(text="Cursor: ON", bg=pal["card"], fg=pal["text"], activebackground=pal["card_alt"])
+
+          btn = tk.Button(
+              root,
+              text="Cursor: ON",
+              command=toggle,
+              bg=pal["card"],
+              fg=pal["text"],
+              activebackground=pal["card_alt"],
+              activeforeground=pal["text"],
+              relief="flat",
+              bd=0,
+              font=("Sans", 8, "bold"),
+              cursor="hand2",
+          )
+          btn.pack(fill="both", expand=True, padx=1, pady=1)
+
+          def keep_on_top():
+              try:
+                  root.lift()
+                  root.attributes("-topmost", True)
+              except Exception:
+                  pass
+              root.after(1500, keep_on_top)
+
+          keep_on_top()
+          root.mainloop()
+          EOF_MOBILE_BTN
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-mobile-cursor-btn
+
+          # 8. Live Preferences Applicator (theme, Openbox resize/drag, picom animations, wallpaper, apps, mobile btn)
+          cat << 'EOF_APPLY' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-apply-prefs
+          #!/usr/bin/env python3
+          import os, re, subprocess, sys
+          sys.path.insert(0, "/usr/local/lib/diveos")
+          from diveos_core import (
+              APP_CATALOG,
+              HOME,
+              WALLPAPER_PATH,
+              generate_wallpaper,
+              load_cfg,
+              palette,
+              sync_to_persist,
+          )
+
+          startup = "--startup" in sys.argv
+          cfg = load_cfg()
+          pal = palette(cfg)
+
+          # 1. Wallpaper generation & PCManFM apply
+          wp = generate_wallpaper(cfg.get("wallpaper_style", "Ocean"), WALLPAPER_PATH)
+          if wp and os.path.exists(wp):
+              subprocess.Popen(
+                  ["pcmanfm", f"--set-wallpaper={wp}", "--wallpaper-mode=stretch"],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+              )
+
+          # 2. Update Openbox theme (clean Windows/Mac header + easy-grab resize border & bottom handle)
+          theme_dir = os.path.join(HOME, ".themes", "DiveOS-Modern", "openbox-3")
+          os.makedirs(theme_dir, exist_ok=True)
+          active_bg = pal["card"]
+          inactive_bg = pal["sidebar"]
+          themerc = f"""
+          border.width: 4
+          padding.width: 8
+          padding.height: 6
+          window.handle.width: 6
+          window.client.padding.width: 0
+          window.client.padding.height: 0
+          menu.overlap.x: 0
+          menu.overlap.y: 0
+
+          window.active.title.bg: flat solid
+          window.active.title.bg.color: {active_bg}
+          window.inactive.title.bg: flat solid
+          window.inactive.title.bg.color: {inactive_bg}
+
+          window.active.label.bg: parentrelative
+          window.active.label.text.color: {pal['text']}
+          window.inactive.label.bg: parentrelative
+          window.inactive.label.text.color: {pal['muted']}
+
+          window.active.border.color: {pal['accent']}
+          window.inactive.border.color: {pal['border']}
+          window.active.handle.bg: flat solid
+          window.active.handle.bg.color: {pal['border']}
+          window.inactive.handle.bg: flat solid
+          window.inactive.handle.bg.color: {inactive_bg}
+          window.active.grip.bg: flat solid
+          window.active.grip.bg.color: {pal['accent']}
+          window.inactive.grip.bg: flat solid
+          window.inactive.grip.bg.color: {pal['border']}
+
+          window.active.button.unpressed.bg: parentrelative
+          window.active.button.unpressed.image.color: {pal['text']}
+          window.active.button.hover.bg: flat solid
+          window.active.button.hover.bg.color: {pal['card_alt']}
+          window.active.button.hover.image.color: {pal['accent']}
+          window.active.button.pressed.bg: flat solid
+          window.active.button.pressed.bg.color: {pal['accent']}
+          window.active.button.pressed.image.color: #ffffff
+          window.active.button.disabled.bg: parentrelative
+          window.active.button.disabled.image.color: {pal['muted']}
+          window.active.button.toggled.unpressed.bg: parentrelative
+          window.active.button.toggled.unpressed.image.color: {pal['text']}
+
+          window.inactive.button.unpressed.bg: parentrelative
+          window.inactive.button.unpressed.image.color: {pal['muted']}
+          window.inactive.button.hover.bg: parentrelative
+          window.inactive.button.hover.image.color: {pal['text']}
+          window.inactive.button.pressed.bg: parentrelative
+          window.inactive.button.pressed.image.color: {pal['accent']}
+          window.inactive.button.disabled.bg: parentrelative
+          window.inactive.button.disabled.image.color: {pal['muted']}
+
+          menu.border.width: 1
+          menu.border.color: {pal['border']}
+          menu.title.bg: flat solid
+          menu.title.bg.color: {pal['sidebar']}
+          menu.title.text.color: {pal['text']}
+          menu.items.bg: flat solid
+          menu.items.bg.color: {pal['card']}
+          menu.items.text.color: {pal['text']}
+          menu.items.active.bg: flat solid
+          menu.items.active.bg.color: {pal['accent']}
+          menu.items.active.text.color: #ffffff
+          """
+          with open(os.path.join(theme_dir, "themerc"), "w", encoding="utf-8") as f:
+              f.write(themerc.strip() + "\n")
+
+          # 3. Update Openbox rc.xml drag/resize contents & iconify animation flags
+          rc_path = os.path.join(HOME, ".config", "openbox", "rc.xml")
+          if os.path.exists(rc_path):
+              try:
+                  txt = open(rc_path, "r", encoding="utf-8").read()
+                  dc = "yes" if cfg.get("draw_contents", True) else "no"
+                  ai = "yes" if cfg.get("animate_iconify", False) else "no"
+                  txt = re.sub(r"<drawContents>.*?</drawContents>", f"<drawContents>{dc}</drawContents>", txt)
+                  txt = re.sub(r"<animateIconify>.*?</animateIconify>", f"<animateIconify>{ai}</animateIconify>", txt)
+                  with open(rc_path, "w", encoding="utf-8") as f:
+                      f.write(txt)
+              except Exception:
+                  pass
+          subprocess.run(["openbox", "--reconfigure"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+          # 4. Update Picom compositor based on Performance Mode & Animation toggles
+          subprocess.run(["pkill", "-x", "picom"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          use_picom = (
+              cfg.get("perf_mode") != "ultralight"
+              and cfg.get("anim_level") != "off"
+              and (cfg.get("fade_windows") or cfg.get("window_shadows") or cfg.get("round_corners"))
+          )
+          if use_picom:
+              picom_dir = os.path.join(HOME, ".config", "picom")
+              os.makedirs(picom_dir, exist_ok=True)
+              picom_cfg = os.path.join(picom_dir, "picom.conf")
+              radius = int(cfg.get("corner_radius", 10)) if cfg.get("round_corners") else 0
+              fading = "true" if cfg.get("fade_windows") else "false"
+              shadow = "true" if cfg.get("window_shadows") else "false"
+              fade_delta = 8 if cfg.get("anim_level") == "rich" else 10
+              no_fade_oc = "false" if cfg.get("fade_windows") else "true"
+              pconf = f"""
+          backend = "xrender";
+          use-damage = true;
+          vsync = false;
+          shadow = {shadow};
+          shadow-radius = 12;
+          shadow-opacity = 0.30;
+          shadow-offset-x = -8;
+          shadow-offset-y = -8;
+          shadow-exclude = [ "window_type = 'dock'", "window_type = 'desktop'", "name = 'DiveOSCursorBtn'" ];
+          fading = {fading};
+          fade-in-step = 0.08;
+          fade-out-step = 0.08;
+          fade-delta = {fade_delta};
+          no-fading-openclose = {no_fade_oc};
+          corner-radius = {radius};
+          rounded-corners-exclude = [ "window_type = 'dock'", "window_type = 'desktop'", "fullscreen", "name = 'DiveOSCursorBtn'" ];
+          """
+              with open(picom_cfg, "w", encoding="utf-8") as f:
+                  f.write(pconf.strip() + "\n")
+              subprocess.Popen(["picom", "--config", picom_cfg, "-b"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+          # 5. Update Desktop icons respecting removed_apps (Terminal & Settings always stay)
+          desktop_dir = os.path.join(HOME, "Desktop")
+          os.makedirs(desktop_dir, exist_ok=True)
+          removed = set(cfg.get("removed_apps", []))
+          removed.discard("terminal")
+
+          settings_entry = os.path.join(desktop_dir, "DiveOS-Settings.desktop")
+          with open(settings_entry, "w", encoding="utf-8") as f:
+              f.write("[Desktop Entry]\nType=Application\nName=DiveOS Settings\nExec=/usr/local/bin/diveos-settings\nIcon=preferences-system\n")
+          os.chmod(settings_entry, 0o755)
+
+          for app in APP_CATALOG:
+              dpath = os.path.join(desktop_dir, app["desktop"])
+              if app["id"] in removed and not app["locked"]:
+                  if os.path.exists(dpath):
+                      try:
+                          os.remove(dpath)
+                      except Exception:
+                          pass
+              else:
+                  with open(dpath, "w", encoding="utf-8") as f:
+                      f.write(f"[Desktop Entry]\nType=Application\nName={app['name']}\nExec={app['exec']}\nIcon={app['icon']}\n")
+                  try:
+                      os.chmod(dpath, 0o755)
+                  except Exception:
+                      pass
+
+          # Stop mc mousefix watcher if Prism Launcher was removed
+          if "prism" in removed:
+              subprocess.run(["pkill", "-f", "diveos-mc-mousefix"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+          # 6. Mobile Mode mini top-right cursor button
+          if cfg.get("mobile_mode", False):
+              chk = subprocess.run(["pgrep", "-f", "diveos-mobile-cursor-btn"], stdout=subprocess.DEVNULL)
+              if chk.returncode != 0:
+                  subprocess.Popen(["/usr/local/bin/diveos-mobile-cursor-btn"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          else:
+              subprocess.run(["pkill", "-f", "diveos-mobile-cursor-btn"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+              subprocess.run(["pkill", "-x", "unclutter"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+          sync_to_persist()
+          EOF_APPLY
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-apply-prefs
+
+          # 9. Windows-style Lock Screen (shown on boot if user set a password, or Super+L)
+          cat << 'EOF_LOCK' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-lockscreen
+          #!/usr/bin/env python3
+          import getpass, os, sys, time, tkinter as tk
+          sys.path.insert(0, "/usr/local/lib/diveos")
+          from diveos_core import WALLPAPER_PATH, generate_wallpaper, load_auth, load_cfg, palette, verify_password
+
+          auth = load_auth()
+          if not auth.get("password_enabled") and "--force" not in sys.argv:
+              sys.exit(0)
+
+          cfg = load_cfg()
+          pal = palette(cfg)
+          root = tk.Tk()
+          root.title("DiveOS Sign In")
+          root.overrideredirect(True)
+          root.attributes("-topmost", True)
+          root.protocol("WM_DELETE_WINDOW", lambda: None)
+
+          sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+          root.geometry(f"{sw}x{sh}+0+0")
+          root.configure(bg=pal["bg"])
+
+          # Backdrop wallpaper
+          bg_label = None
+          try:
+              from PIL import Image, ImageTk
+              if not os.path.exists(WALLPAPER_PATH):
+                  generate_wallpaper(cfg.get("wallpaper_style", "Ocean"), WALLPAPER_PATH)
+              img = Image.open(WALLPAPER_PATH).resize((sw, sh), Image.BILINEAR)
+              photo = ImageTk.PhotoImage(img)
+              bg_label = tk.Label(root, image=photo, bd=0)
+              bg_label.image = photo
+              bg_label.place(x=0, y=0, relwidth=1, relheight=1)
+          except Exception:
+              pass
+
+          # Clock header
+          clock_lbl = tk.Label(root, text="", font=("Sans", 44, "bold"), fg="#ffffff", bg=pal["bg"])
+          date_lbl = tk.Label(root, text="", font=("Sans", 13), fg="#e5e7eb", bg=pal["bg"])
+          clock_lbl.place(relx=0.5, rely=0.14, anchor="center")
+          date_lbl.place(relx=0.5, rely=0.22, anchor="center")
+
+          def tick():
+              clock_lbl.configure(text=time.strftime("%H:%M"))
+              date_lbl.configure(text=time.strftime("%A, %B %d"))
+              root.after(1000, tick)
+
+          tick()
+
+          # Glass-style center sign-in card
+          card = tk.Frame(root, bg=pal["card"], highlightbackground=pal["border"], highlightthickness=1, padx=34, pady=28)
+          card.place(relx=0.5, rely=0.55, anchor="center")
+
+          avatar = tk.Canvas(card, width=68, height=68, bg=pal["card"], highlightthickness=0)
+          avatar.create_oval(4, 4, 64, 64, fill=pal["accent"], outline="")
+          user_name = getpass.getuser()
+          avatar.create_text(34, 34, text=user_name[:1].upper(), fill="#ffffff", font=("Sans", 24, "bold"))
+          avatar.pack(pady=(0, 8))
+
+          tk.Label(card, text=user_name, font=("Sans", 15, "bold"), bg=pal["card"], fg=pal["text"]).pack(pady=(0, 12))
+
+          pw_var = tk.StringVar()
+          entry_row = tk.Frame(card, bg=pal["entry_bg"], highlightbackground=pal["border"], highlightthickness=1)
+          entry_row.pack(fill="x", pady=(0, 8))
+          entry = tk.Entry(entry_row, textvariable=pw_var, show="•", font=("Sans", 11), bg=pal["entry_bg"], fg=pal["text"], insertbackground=pal["text"], relief="flat", bd=6, width=22)
+          entry.pack(side="left", fill="x", expand=True)
+
+          shown = {"v": False}
+          def toggle_show():
+              shown["v"] = not shown["v"]
+              entry.configure(show="" if shown["v"] else "•")
+              eye_btn.configure(text="Hide" if shown["v"] else "Show")
+
+          eye_btn = tk.Button(entry_row, text="Show", command=toggle_show, bg=pal["entry_bg"], fg=pal["muted"], relief="flat", bd=0, padx=8, font=("Sans", 8), cursor="hand2")
+          eye_btn.pack(side="right")
+
+          err_lbl = tk.Label(card, text="", font=("Sans", 9), bg=pal["card"], fg=pal["danger"])
+          err_lbl.pack(pady=(0, 6))
+
+          def shake(step=0):
+              if cfg.get("anim_level") == "off":
+                  return
+              offsets = [0.485, 0.515, 0.49, 0.51, 0.5]
+              if step < len(offsets):
+                  card.place(relx=offsets[step], rely=0.55, anchor="center")
+                  root.after(45, lambda: shake(step + 1))
+
+          def attempt(*_):
+              if verify_password(pw_var.get()):
+                  root.destroy()
+              else:
+                  err_lbl.configure(text="Incorrect password. Try again.")
+                  pw_var.set("")
+                  shake()
+                  entry.focus_set()
+
+          tk.Button(card, text="Sign In", command=attempt, bg=pal["accent"], fg="#ffffff", activebackground=pal["accent_hover"], activeforeground="#ffffff", relief="flat", bd=0, padx=24, pady=8, font=("Sans", 10, "bold"), cursor="hand2").pack(fill="x", pady=(4, 0))
+
+          entry.bind("<Return>", attempt)
+          root.after(150, lambda: (root.focus_force(), entry.focus_set()))
+          root.mainloop()
+          EOF_LOCK
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-lockscreen
+
+          # 10. First-Boot Personalization Wizard (OOBE) — shows once, offers Skip, disappears on 2nd boot
+          cat << 'EOF_OOBE' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-oobe
+          #!/usr/bin/env python3
+          import sys, tkinter as tk
+          from tkinter import ttk
+          import psutil
+          sys.path.insert(0, "/usr/local/lib/diveos")
+          from diveos_core import (
+              ACCENT_SWATCHES,
+              ANIM_PRESETS,
+              APP_CATALOG,
+              PERF_PRESETS,
+              WALLPAPERS,
+              apply_prefs_now,
+              clear_password,
+              is_oobe_done,
+              load_cfg,
+              mark_oobe_done,
+              palette,
+              save_cfg,
+              set_password,
+          )
+
+          if is_oobe_done() and "--force" not in sys.argv:
+              sys.exit(0)
+
+          cfg = load_cfg()
+          pal = palette(cfg)
+          ram_gb = round(psutil.virtual_memory().total / (1024 ** 3), 1)
+
+          root = tk.Tk()
+          root.title("Welcome to DiveOS 6.1")
+          sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+          win_w, win_h = min(740, max(560, sw - 40)), min(520, max(440, sh - 60))
+          root.geometry(f"{win_w}x{win_h}+{(sw - win_w)//2}+{(sh - win_h)//2}")
+          root.configure(bg=pal["bg"])
 
           style = ttk.Style()
           style.theme_use("clam")
-          style.configure("TNotebook", background="#111827", borderwidth=0)
-          style.configure("TFrame", background="#1f2937")
-          style.configure("TLabel", background="#1f2937", foreground="#f9fafb", font=("Noto Sans", 10))
 
-          nb = ttk.Notebook(root)
-          nb.pack(fill="both", expand=True, padx=12, pady=12)
+          state = {
+              "step": 0,
+              "theme_mode": tk.StringVar(value=cfg["theme_mode"]),
+              "accent_color": tk.StringVar(value=cfg["accent_color"]),
+              "button_shape": tk.StringVar(value=cfg["button_shape"]),
+              "corner_radius": tk.IntVar(value=int(cfg["corner_radius"])),
+              "font_scale": tk.StringVar(value=cfg["font_scale"]),
+              "wallpaper_style": tk.StringVar(value=cfg["wallpaper_style"]),
+              "perf_mode": tk.StringVar(value=cfg["perf_mode"]),
+              "anim_level": tk.StringVar(value=cfg["anim_level"]),
+              "mobile_mode": tk.BooleanVar(value=bool(cfg["mobile_mode"])),
+              "app_vars": {
+                  app["id"]: tk.BooleanVar(value=(True if app["locked"] else app["id"] not in cfg.get("removed_apps", [])))
+                  for app in APP_CATALOG
+              },
+              "pw_mode": tk.StringVar(value="none"),
+              "pw1": tk.StringVar(value=""),
+              "pw2": tk.StringVar(value=""),
+          }
 
-          tab_mouse = ttk.Frame(nb)
-          tab_ui = ttk.Frame(nb)
-          nb.add(tab_mouse, text="Mouse & Camera")
-          nb.add(tab_ui, text="Appearance")
+          header = tk.Frame(root, bg=pal["sidebar"], padx=24, pady=16, highlightbackground=pal["border"], highlightthickness=1)
+          header.pack(fill="x")
+          title_lbl = tk.Label(header, text="Welcome to DiveOS 6.1", font=("Sans", 16, "bold"), bg=pal["sidebar"], fg=pal["text"])
+          title_lbl.pack(anchor="w")
+          sub_lbl = tk.Label(header, text="Personalize your setup now or skip straight to the desktop. You can change everything later in DiveOS Settings.", font=("Sans", 9), bg=pal["sidebar"], fg=pal["muted"], wraplength=win_w - 60, justify="left")
+          sub_lbl.pack(anchor="w", pady=(4, 0))
 
-          sens_var = tk.DoubleVar(value=cfg["sensitivity"])
-          smooth_var = tk.DoubleVar(value=cfg["smoothing"])
-          delta_var = tk.IntVar(value=cfg["max_delta"])
+          body = tk.Frame(root, bg=pal["bg"], padx=26, pady=18)
+          body.pack(fill="both", expand=True)
 
-          ttk.Label(tab_mouse, text="Mouse Sensitivity").pack(anchor="w", padx=16, pady=(14, 2))
-          tk.Scale(tab_mouse, from_=0.2, to=3.0, resolution=0.05, orient="horizontal", variable=sens_var, bg="#1f2937", fg="#fff", highlightthickness=0).pack(fill="x", padx=16)
+          footer = tk.Frame(root, bg=pal["sidebar"], padx=24, pady=12, highlightbackground=pal["border"], highlightthickness=1)
+          footer.pack(fill="x", side="bottom")
+          err_lbl = tk.Label(footer, text="", font=("Sans", 9), bg=pal["sidebar"], fg=pal["danger"])
+          err_lbl.pack(side="left")
 
-          ttk.Label(tab_mouse, text="3D Camera Smoothing (active while F8 lock is ON)").pack(anchor="w", padx=16, pady=(10, 2))
-          tk.Scale(tab_mouse, from_=0.0, to=0.8, resolution=0.05, orient="horizontal", variable=smooth_var, bg="#1f2937", fg="#fff", highlightthickness=0).pack(fill="x", padx=16)
+          def skip_setup():
+              mark_oobe_done()
+              apply_prefs_now()
+              root.destroy()
 
-          ttk.Label(tab_mouse, text="Anti-Spin Spike Guard (Max Delta)").pack(anchor="w", padx=16, pady=(10, 2))
-          tk.Scale(tab_mouse, from_=40, to=300, resolution=10, orient="horizontal", variable=delta_var, bg="#1f2937", fg="#fff", highlightthickness=0).pack(fill="x", padx=16)
+          def finish_setup():
+              if state["pw_mode"].get() == "set":
+                  p1, p2 = state["pw1"].get(), state["pw2"].get()
+                  if not p1:
+                      err_lbl.configure(text="Enter a password or choose 'No password'.")
+                      return
+                  if p1 != p2:
+                      err_lbl.configure(text="Passwords do not match.")
+                      return
+                  set_password(p1)
+              else:
+                  clear_password()
 
-          accent_var = tk.StringVar(value=cfg["accent_color"])
-          shape_var = tk.StringVar(value=cfg["button_shape"])
-          radius_var = tk.IntVar(value=cfg["corner_radius"])
+              pm = state["perf_mode"].get()
+              al = state["anim_level"].get()
+              anim_p = ANIM_PRESETS.get(al, ANIM_PRESETS["fast"])
+              removed = [a["id"] for a in APP_CATALOG if (not a["locked"]) and (not state["app_vars"][a["id"]].get())]
+              new_cfg = dict(cfg)
+              new_cfg.update({
+                  "theme_mode": state["theme_mode"].get(),
+                  "accent_color": state["accent_color"].get(),
+                  "button_shape": state["button_shape"].get(),
+                  "corner_radius": int(state["corner_radius"].get()),
+                  "font_scale": state["font_scale"].get(),
+                  "wallpaper_style": state["wallpaper_style"].get(),
+                  "perf_mode": pm,
+                  "anim_level": al,
+                  "draw_contents": anim_p["draw_contents"],
+                  "fade_windows": anim_p["fade_windows"],
+                  "window_shadows": anim_p["window_shadows"],
+                  "round_corners": anim_p["round_corners"],
+                  "animate_iconify": anim_p["animate_iconify"],
+                  "mobile_mode": bool(state["mobile_mode"].get()),
+                  "removed_apps": removed,
+              })
+              save_cfg(new_cfg)
+              mark_oobe_done()
+              apply_prefs_now()
+              root.destroy()
 
-          ttk.Label(tab_ui, text="Accent Color (Hex, like #2563eb)").pack(anchor="w", padx=16, pady=(14, 2))
-          ttk.Entry(tab_ui, textvariable=accent_var).pack(fill="x", padx=16)
+          def clear_frame(fr):
+              for w in fr.winfo_children():
+                  w.destroy()
 
-          ttk.Label(tab_ui, text="Button Shape (rounded / pill / square)").pack(anchor="w", padx=16, pady=(10, 2))
-          ttk.Combobox(tab_ui, textvariable=shape_var, values=["rounded", "pill", "square"], state="readonly").pack(fill="x", padx=16)
+          def make_btn(parent, text, cmd, primary=False):
+              bg = pal["accent"] if primary else pal["card_alt"]
+              fg = "#ffffff" if primary else pal["text"]
+              return tk.Button(parent, text=text, command=cmd, bg=bg, fg=fg, activebackground=pal["accent_hover"] if primary else pal["border"], activeforeground=fg, relief="flat", bd=0, padx=16, pady=7, font=("Sans", 9, "bold" if primary else "normal"), cursor="hand2")
 
-          ttk.Label(tab_ui, text="Button Corner Radius").pack(anchor="w", padx=16, pady=(10, 2))
-          tk.Scale(tab_ui, from_=0, to=24, orient="horizontal", variable=radius_var, bg="#1f2937", fg="#fff", highlightthickness=0).pack(fill="x", padx=16)
+          def render_step():
+              err_lbl.configure(text="")
+              clear_frame(body)
+              for w in footer.winfo_children():
+                  if w is not err_lbl:
+                      w.destroy()
 
-          def save():
-              accent = accent_var.get().strip() or "#2563eb"
-              if not HEX.match(accent):
-                  messagebox.showerror("DiveOS Settings", "Accent color must look like #2563eb.")
-                  return
-              new_cfg = {
-                  "sensitivity": round(sens_var.get(), 2),
-                  "smoothing": round(smooth_var.get(), 2),
-                  "max_delta": int(delta_var.get()),
-                  "accent_color": accent,
-                  "button_shape": shape_var.get(),
-                  "corner_radius": int(radius_var.get())
-              }
-              with open(CFG_PATH, "w") as f:
-                  json.dump(new_cfg, f, indent=2)
-              apply_theme(new_cfg)
-              messagebox.showinfo("DiveOS Settings", "Saved. Mouse changes apply in a moment. Appearance applies to apps you open next.")
+              step = state["step"]
+              if step == 0:
+                  title_lbl.configure(text="Welcome to DiveOS 6.1")
+                  sub_lbl.configure(text="This setup only appears on first boot. You can change any of these options later inside DiveOS Settings.")
+                  card = tk.Frame(body, bg=pal["card"], highlightbackground=pal["border"], highlightthickness=1, padx=24, pady=24)
+                  card.pack(fill="both", expand=True)
+                  tk.Label(card, text="Make DiveOS yours", font=("Sans", 18, "bold"), bg=pal["card"], fg=pal["text"]).pack(anchor="w", pady=(0, 8))
+                  tk.Label(card, text="• Choose your theme, accent color, wallpaper, and window corners\n• Optimize performance & animations for your RAM (minimum 2 GB RAM)\n• Pick which apps to keep or remove (Terminal is always kept)\n• Optionally add a Windows-style login password", font=("Sans", 10), bg=pal["card"], fg=pal["muted"], justify="left").pack(anchor="w", pady=(0, 18))
+                  tk.Label(card, text=f"Detected memory: {ram_gb} GB RAM  (Minimum recommended: 2.0 GB)", font=("Sans", 9, "bold"), bg=pal["card"], fg=pal["success"] if ram_gb >= 1.8 else pal["warn"]).pack(anchor="w")
 
-          tk.Button(root, text="Save & Apply", command=save, bg="#2563eb", fg="white", relief="flat", padx=16, pady=6).pack(pady=(0, 12))
+                  row = tk.Frame(card, bg=pal["card"])
+                  row.pack(anchor="w", pady=(22, 0))
+                  make_btn(row, "Personalize DiveOS", lambda: go(1), primary=True).pack(side="left", padx=(0, 12))
+                  make_btn(row, "Skip & Use Defaults", skip_setup).pack(side="left")
+
+              elif step == 1:
+                  title_lbl.configure(text="Step 1 of 4 — Theme & Appearance")
+                  sub_lbl.configure(text="Customize colors, shapes, and wallpaper. Changeable anytime in DiveOS Settings.")
+                  row1 = tk.Frame(body, bg=pal["bg"])
+                  row1.pack(fill="x", pady=(0, 10))
+                  tk.Label(row1, text="Theme Mode:", font=("Sans", 10, "bold"), bg=pal["bg"], fg=pal["text"]).pack(side="left", padx=(0, 10))
+                  for m in ("dark", "light"):
+                      tk.Radiobutton(row1, text=m.title(), variable=state["theme_mode"], value=m, bg=pal["bg"], fg=pal["text"], selectcolor=pal["card"], activebackground=pal["bg"], activeforeground=pal["text"]).pack(side="left", padx=6)
+
+                  tk.Label(body, text="Accent Color:", font=("Sans", 10, "bold"), bg=pal["bg"], fg=pal["text"]).pack(anchor="w", pady=(6, 4))
+                  sw_row = tk.Frame(body, bg=pal["bg"])
+                  sw_row.pack(anchor="w", pady=(0, 10))
+                  for name, hx in ACCENT_SWATCHES:
+                      tk.Button(sw_row, text=name, bg=hx, fg="#ffffff", relief="flat", bd=0, padx=10, pady=4, command=lambda c=hx: state["accent_color"].set(c), cursor="hand2").pack(side="left", padx=3)
+
+                  grid = tk.Frame(body, bg=pal["card"], highlightbackground=pal["border"], highlightthickness=1, padx=16, pady=12)
+                  grid.pack(fill="x", pady=(6, 0))
+                  tk.Label(grid, text="Button Shape:", bg=pal["card"], fg=pal["text"]).grid(row=0, column=0, sticky="w", pady=4)
+                  ttk.Combobox(grid, textvariable=state["button_shape"], values=["rounded", "pill", "square"], state="readonly", width=16).grid(row=0, column=1, sticky="w", padx=12)
+                  tk.Label(grid, text="Wallpaper Style:", bg=pal["card"], fg=pal["text"]).grid(row=1, column=0, sticky="w", pady=4)
+                  ttk.Combobox(grid, textvariable=state["wallpaper_style"], values=list(WALLPAPERS.keys()), state="readonly", width=16).grid(row=1, column=1, sticky="w", padx=12)
+                  tk.Label(grid, text="Font Size:", bg=pal["card"], fg=pal["text"]).grid(row=2, column=0, sticky="w", pady=4)
+                  ttk.Combobox(grid, textvariable=state["font_scale"], values=["normal", "large"], state="readonly", width=16).grid(row=2, column=1, sticky="w", padx=12)
+                  tk.Label(grid, text="Corner Radius:", bg=pal["card"], fg=pal["text"]).grid(row=3, column=0, sticky="w", pady=4)
+                  tk.Scale(grid, from_=0, to=20, orient="horizontal", variable=state["corner_radius"], bg=pal["card"], fg=pal["text"], highlightthickness=0, length=200).grid(row=3, column=1, sticky="w", padx=12)
+
+              elif step == 2:
+                  title_lbl.configure(text="Step 2 of 4 — Performance & Animations")
+                  sub_lbl.configure(text=f"Detected {ram_gb} GB RAM. Pick how fast or animated DiveOS should feel.")
+                  for k, info in PERF_PRESETS.items():
+                      box = tk.Frame(body, bg=pal["card"], highlightbackground=pal["border"], highlightthickness=1, padx=14, pady=8)
+                      box.pack(fill="x", pady=4)
+                      def pick_perf(mode=k):
+                          state["perf_mode"].set(mode)
+                          state["anim_level"].set(PERF_PRESETS[mode]["anim_level"])
+                      tk.Radiobutton(box, text=info["label"], variable=state["perf_mode"], value=k, command=pick_perf, bg=pal["card"], fg=pal["text"], selectcolor=pal["bg"], font=("Sans", 10, "bold"), activebackground=pal["card"], activeforeground=pal["text"]).pack(anchor="w")
+
+                  anim_row = tk.Frame(body, bg=pal["bg"])
+                  anim_row.pack(fill="x", pady=(12, 4))
+                  tk.Label(anim_row, text="Animation Quality (dragging / fading / shadows):", font=("Sans", 9, "bold"), bg=pal["bg"], fg=pal["text"]).pack(anchor="w")
+                  cb = ttk.Combobox(anim_row, textvariable=state["anim_level"], values=list(ANIM_PRESETS.keys()), state="readonly", width=18)
+                  cb.pack(anchor="w", pady=4)
+                  tk.Checkbutton(body, text="Enable Mobile Mode (shows mini top-right Cursor Hide/Show button)", variable=state["mobile_mode"], bg=pal["bg"], fg=pal["text"], selectcolor=pal["card"], activebackground=pal["bg"], activeforeground=pal["text"]).pack(anchor="w", pady=(8, 0))
+
+              elif step == 3:
+                  title_lbl.configure(text="Step 3 of 4 — Choose Apps to Keep")
+                  sub_lbl.configure(text="Uncheck optional apps you want removed from the desktop. DiveOS Terminal cannot be removed.")
+                  wrap = tk.Frame(body, bg=pal["card"], highlightbackground=pal["border"], highlightthickness=1, padx=16, pady=12)
+                  wrap.pack(fill="both", expand=True)
+                  for app in APP_CATALOG:
+                      row = tk.Frame(wrap, bg=pal["card"])
+                      row.pack(fill="x", pady=4)
+                      label = f"{app['name']} — {app['desc']}"
+                      if app["locked"]:
+                          label += "  (Required — cannot be removed)"
+                      chk = tk.Checkbutton(
+                          row,
+                          text=label,
+                          variable=state["app_vars"][app["id"]],
+                          state="disabled" if app["locked"] else "normal",
+                          bg=pal["card"],
+                          fg=pal["text"],
+                          disabledforeground=pal["muted"],
+                          selectcolor=pal["bg"],
+                          activebackground=pal["card"],
+                          activeforeground=pal["text"],
+                      )
+                      chk.pack(anchor="w")
+
+              elif step == 4:
+                  title_lbl.configure(text="Step 4 of 4 — Login Password (Optional)")
+                  sub_lbl.configure(text="Add a Windows-style password prompt when opening DiveOS, or boot straight to the desktop.")
+                  card = tk.Frame(body, bg=pal["card"], highlightbackground=pal["border"], highlightthickness=1, padx=20, pady=16)
+                  card.pack(fill="x")
+                  tk.Radiobutton(card, text="No password (boot straight to desktop)", variable=state["pw_mode"], value="none", bg=pal["card"], fg=pal["text"], selectcolor=pal["bg"], activebackground=pal["card"], activeforeground=pal["text"]).pack(anchor="w", pady=4)
+                  tk.Radiobutton(card, text="Set a login password", variable=state["pw_mode"], value="set", bg=pal["card"], fg=pal["text"], selectcolor=pal["bg"], activebackground=pal["card"], activeforeground=pal["text"]).pack(anchor="w", pady=4)
+                  tk.Label(card, text="Password:", bg=pal["card"], fg=pal["muted"]).pack(anchor="w", pady=(10, 2))
+                  tk.Entry(card, textvariable=state["pw1"], show="•", bg=pal["entry_bg"], fg=pal["text"], insertbackground=pal["text"], relief="flat", bd=6).pack(fill="x")
+                  tk.Label(card, text="Confirm Password:", bg=pal["card"], fg=pal["muted"]).pack(anchor="w", pady=(10, 2))
+                  tk.Entry(card, textvariable=state["pw2"], show="•", bg=pal["entry_bg"], fg=pal["text"], insertbackground=pal["text"], relief="flat", bd=6).pack(fill="x")
+                  tk.Label(body, text="You can add, change, or remove your password anytime in DiveOS Settings → Security.", font=("Sans", 9), bg=pal["bg"], fg=pal["muted"]).pack(anchor="w", pady=(12, 0))
+
+              if step > 0:
+                  make_btn(footer, "Skip All", skip_setup).pack(side="right", padx=(8, 0))
+                  if step < 4:
+                      make_btn(footer, "Next →", lambda: go(step + 1), primary=True).pack(side="right")
+                  else:
+                      make_btn(footer, "Finish & Apply", finish_setup, primary=True).pack(side="right")
+                  make_btn(footer, "← Back", lambda: go(step - 1)).pack(side="right", padx=(0, 8))
+
+          def go(n):
+              state["step"] = max(0, min(4, n))
+              render_step()
+
+          render_step()
           root.mainloop()
-          EOF
-          chmod +x $B/usr/local/bin/diveos-settings
+          EOF_OOBE
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-oobe
 
-          # 5. DiveShield Antivirus (downloads definitions on first run only)
-          cat << 'EOF' > $B/usr/local/bin/diveshield-scan
+          # 11. Boot Gate (first boot runs OOBE; subsequent boots run Lock Screen if password is enabled)
+          cat << 'EOF_GATE' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-boot-gate
+          #!/usr/bin/env bash
+          if [ ! -f "$HOME/.config/diveos/.oobe_done" ] && [ ! -f "/mnt/diveos-persist/diveos-config/.oobe_done" ]; then
+            /usr/local/bin/diveos-oobe
+          else
+            /usr/local/bin/diveos-lockscreen
+          fi
+          EOF_GATE
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-boot-gate
+
+          # 12. DiveOS Settings Control Center (Windows 11 / macOS clean sidebar UI)
+          cat << 'EOF_SETTINGS' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-settings
+          #!/usr/bin/env python3
+          import subprocess, sys, tkinter as tk
+          from tkinter import messagebox, ttk
+          import psutil
+          sys.path.insert(0, "/usr/local/lib/diveos")
+          from diveos_core import (
+              ACCENT_SWATCHES,
+              ANIM_PRESETS,
+              APP_CATALOG,
+              PERF_PRESETS,
+              WALLPAPERS,
+              apply_prefs_now,
+              clear_password,
+              load_auth,
+              load_cfg,
+              palette,
+              reset_oobe,
+              save_cfg,
+              set_password,
+          )
+
+          cfg = load_cfg()
+          pal = palette(cfg)
+
+          root = tk.Tk()
+          root.title("DiveOS 6.1 Settings")
+          sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+          win_w, win_h = min(820, max(620, sw - 40)), min(560, max(440, sh - 60))
+          root.geometry(f"{win_w}x{win_h}+{(sw - win_w)//2}+{(sh - win_h)//2}")
+          root.configure(bg=pal["bg"])
+
+          style = ttk.Style()
+          style.theme_use("clam")
+
+          vars_map = {
+              "theme_mode": tk.StringVar(value=cfg["theme_mode"]),
+              "accent_color": tk.StringVar(value=cfg["accent_color"]),
+              "button_shape": tk.StringVar(value=cfg["button_shape"]),
+              "corner_radius": tk.IntVar(value=int(cfg["corner_radius"])),
+              "font_scale": tk.StringVar(value=cfg["font_scale"]),
+              "wallpaper_style": tk.StringVar(value=cfg["wallpaper_style"]),
+              "perf_mode": tk.StringVar(value=cfg["perf_mode"]),
+              "anim_level": tk.StringVar(value=cfg["anim_level"]),
+              "draw_contents": tk.BooleanVar(value=bool(cfg["draw_contents"])),
+              "fade_windows": tk.BooleanVar(value=bool(cfg["fade_windows"])),
+              "window_shadows": tk.BooleanVar(value=bool(cfg["window_shadows"])),
+              "round_corners": tk.BooleanVar(value=bool(cfg["round_corners"])),
+              "animate_iconify": tk.BooleanVar(value=bool(cfg["animate_iconify"])),
+              "mobile_mode": tk.BooleanVar(value=bool(cfg["mobile_mode"])),
+              "sensitivity": tk.DoubleVar(value=float(cfg["sensitivity"])),
+              "smoothing": tk.DoubleVar(value=float(cfg["smoothing"])),
+              "max_delta": tk.IntVar(value=int(cfg["max_delta"])),
+              "app_vars": {
+                  app["id"]: tk.BooleanVar(value=(True if app["locked"] else app["id"] not in cfg.get("removed_apps", [])))
+                  for app in APP_CATALOG
+              },
+          }
+
+          sidebar = tk.Frame(root, bg=pal["sidebar"], width=190, highlightbackground=pal["border"], highlightthickness=1)
+          sidebar.pack(side="left", fill="y")
+          sidebar.pack_propagate(False)
+          tk.Label(sidebar, text="DiveOS 6.1", font=("Sans", 13, "bold"), bg=pal["sidebar"], fg=pal["text"]).pack(anchor="w", padx=16, pady=(18, 2))
+          tk.Label(sidebar, text="System Settings", font=("Sans", 8), bg=pal["sidebar"], fg=pal["muted"]).pack(anchor="w", padx=16, pady=(0, 14))
+
+          main_area = tk.Frame(root, bg=pal["bg"])
+          main_area.pack(side="left", fill="both", expand=True)
+
+          content = tk.Frame(main_area, bg=pal["bg"], padx=22, pady=18)
+          content.pack(fill="both", expand=True)
+
+          bottom_bar = tk.Frame(main_area, bg=pal["sidebar"], padx=22, pady=10, highlightbackground=pal["border"], highlightthickness=1)
+          bottom_bar.pack(fill="x", side="bottom")
+          status_lbl = tk.Label(bottom_bar, text="", font=("Sans", 9), bg=pal["sidebar"], fg=pal["success"])
+          status_lbl.pack(side="left")
+
+          def apply_and_save():
+              removed = [a["id"] for a in APP_CATALOG if (not a["locked"]) and (not vars_map["app_vars"][a["id"]].get())]
+              updated = {
+                  "theme_mode": vars_map["theme_mode"].get(),
+                  "accent_color": vars_map["accent_color"].get().strip() or "#2563eb",
+                  "button_shape": vars_map["button_shape"].get(),
+                  "corner_radius": int(vars_map["corner_radius"].get()),
+                  "font_scale": vars_map["font_scale"].get(),
+                  "wallpaper_style": vars_map["wallpaper_style"].get(),
+                  "perf_mode": vars_map["perf_mode"].get(),
+                  "anim_level": vars_map["anim_level"].get(),
+                  "draw_contents": bool(vars_map["draw_contents"].get()),
+                  "fade_windows": bool(vars_map["fade_windows"].get()),
+                  "window_shadows": bool(vars_map["window_shadows"].get()),
+                  "round_corners": bool(vars_map["round_corners"].get()),
+                  "animate_iconify": bool(vars_map["animate_iconify"].get()),
+                  "mobile_mode": bool(vars_map["mobile_mode"].get()),
+                  "removed_apps": removed,
+                  "sensitivity": round(float(vars_map["sensitivity"].get()), 2),
+                  "smoothing": round(float(vars_map["smoothing"].get()), 2),
+                  "max_delta": int(vars_map["max_delta"].get()),
+              }
+              save_cfg(updated)
+              apply_prefs_now()
+              status_lbl.configure(text="Saved & applied live!")
+              root.after(2500, lambda: status_lbl.configure(text=""))
+
+          tk.Button(bottom_bar, text="Save & Apply", command=apply_and_save, bg=pal["accent"], fg="#ffffff", activebackground=pal["accent_hover"], activeforeground="#ffffff", relief="flat", bd=0, padx=18, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="right")
+
+          nav_buttons = {}
+          active_tab = {"name": "Performance"}
+
+          def clear(fr):
+              for w in fr.winfo_children():
+                  w.destroy()
+
+          def card(parent, pad=14):
+              f = tk.Frame(parent, bg=pal["card"], highlightbackground=pal["border"], highlightthickness=1, padx=pad, pady=pad)
+              f.pack(fill="x", pady=6)
+              return f
+
+          def select_perf_mode(mode):
+              p = PERF_PRESETS[mode]
+              vars_map["perf_mode"].set(mode)
+              vars_map["anim_level"].set(p["anim_level"])
+              vars_map["draw_contents"].set(p["draw_contents"])
+              vars_map["fade_windows"].set(p["fade_windows"])
+              vars_map["window_shadows"].set(p["window_shadows"])
+              vars_map["round_corners"].set(p["round_corners"])
+              vars_map["animate_iconify"].set(p["animate_iconify"])
+
+          def select_anim_level(level):
+              p = ANIM_PRESETS[level]
+              vars_map["anim_level"].set(level)
+              vars_map["draw_contents"].set(p["draw_contents"])
+              vars_map["fade_windows"].set(p["fade_windows"])
+              vars_map["window_shadows"].set(p["window_shadows"])
+              vars_map["round_corners"].set(p["round_corners"])
+              vars_map["animate_iconify"].set(p["animate_iconify"])
+
+          def render_tab(name):
+              active_tab["name"] = name
+              for tname, b in nav_buttons.items():
+                  if tname == name:
+                      b.configure(bg=pal["accent"], fg="#ffffff", font=("Sans", 9, "bold"))
+                  else:
+                      b.configure(bg=pal["sidebar"], fg=pal["text"], font=("Sans", 9))
+              clear(content)
+              tk.Label(content, text=name, font=("Sans", 16, "bold"), bg=pal["bg"], fg=pal["text"]).pack(anchor="w", pady=(0, 8))
+
+              if name == "Performance":
+                  vm = psutil.virtual_memory()
+                  used_gb = round(vm.used / (1024 ** 3), 2)
+                  tot_gb = round(vm.total / (1024 ** 3), 2)
+                  swap_gb = round(psutil.swap_memory().total / (1024 ** 3), 2)
+                  c = card(content)
+                  ok_color = pal["success"] if tot_gb >= 1.8 else pal["warn"]
+                  tk.Label(c, text=f"Memory: {used_gb} GB / {tot_gb} GB  •  ZRAM Swap: {swap_gb} GB  •  CPU Cores: {psutil.cpu_count()}", font=("Sans", 10, "bold"), bg=pal["card"], fg=pal["text"]).pack(anchor="w")
+                  tk.Label(c, text="Minimum requirement: 2.0 GB RAM  (ClamAV background daemon disabled; ZRAM active)", font=("Sans", 8), bg=pal["card"], fg=ok_color).pack(anchor="w", pady=(3, 0))
+
+                  for key, info in PERF_PRESETS.items():
+                      box = card(content, pad=12)
+                      tk.Radiobutton(box, text=info["label"], variable=vars_map["perf_mode"], value=key, command=lambda m=key: select_perf_mode(m), bg=pal["card"], fg=pal["text"], selectcolor=pal["bg"], font=("Sans", 10, "bold"), activebackground=pal["card"], activeforeground=pal["text"]).pack(anchor="w")
+                      desc = {
+                          "ultralight": "Turns off compositor, fading, shadows, and live drag contents for maximum smoothness on 2 GB RAM PCs.",
+                          "balanced": "Crisp rounded corners with live window dragging and low CPU overhead.",
+                          "quality": "Full smooth fading, soft drop shadows, rounded corners, and minimize animations for modern PCs.",
+                      }[key]
+                      tk.Label(box, text=desc, font=("Sans", 8), bg=pal["card"], fg=pal["muted"], wraplength=520, justify="left").pack(anchor="w", padx=(24, 0))
+
+              elif name == "Animations":
+                  c = card(content)
+                  tk.Label(c, text="Animation Preset (Dragging windows, icons, & transitions)", font=("Sans", 10, "bold"), bg=pal["card"], fg=pal["text"]).pack(anchor="w", pady=(0, 6))
+                  for k, info in ANIM_PRESETS.items():
+                      tk.Radiobutton(c, text=info["label"], variable=vars_map["anim_level"], value=k, command=lambda lv=k: select_anim_level(lv), bg=pal["card"], fg=pal["text"], selectcolor=pal["bg"], activebackground=pal["card"], activeforeground=pal["text"]).pack(anchor="w", pady=1)
+
+                  c2 = card(content)
+                  tk.Label(c2, text="Fine-Tune Individual Effects", font=("Sans", 10, "bold"), bg=pal["card"], fg=pal["text"]).pack(anchor="w", pady=(0, 6))
+                  for field, lbl in (
+                      ("draw_contents", "Show window contents while dragging & resizing (turn OFF for old PCs)"),
+                      ("fade_windows", "Smooth open / close window fading"),
+                      ("window_shadows", "Subtle window drop shadows"),
+                      ("round_corners", "Rounded window corners"),
+                      ("animate_iconify", "Animate minimizing / restoring windows"),
+                  ):
+                      tk.Checkbutton(c2, text=lbl, variable=vars_map[field], bg=pal["card"], fg=pal["text"], selectcolor=pal["bg"], activebackground=pal["card"], activeforeground=pal["text"]).pack(anchor="w", pady=2)
+
+              elif name == "Appearance":
+                  c = card(content)
+                  row = tk.Frame(c, bg=pal["card"])
+                  row.pack(fill="x", pady=4)
+                  tk.Label(row, text="Theme Mode:", bg=pal["card"], fg=pal["text"], font=("Sans", 9, "bold")).pack(side="left", padx=(0, 10))
+                  for m in ("dark", "light"):
+                      tk.Radiobutton(row, text=m.title(), variable=vars_map["theme_mode"], value=m, bg=pal["card"], fg=pal["text"], selectcolor=pal["bg"], activebackground=pal["card"], activeforeground=pal["text"]).pack(side="left", padx=6)
+
+                  tk.Label(c, text="Accent Color:", bg=pal["card"], fg=pal["text"], font=("Sans", 9, "bold")).pack(anchor="w", pady=(8, 4))
+                  srow = tk.Frame(c, bg=pal["card"])
+                  srow.pack(anchor="w", pady=(0, 6))
+                  for nm, hx in ACCENT_SWATCHES:
+                      tk.Button(srow, text=nm, bg=hx, fg="#ffffff", relief="flat", bd=0, padx=8, pady=3, command=lambda h=hx: vars_map["accent_color"].set(h), cursor="hand2").pack(side="left", padx=3)
+                  tk.Entry(c, textvariable=vars_map["accent_color"], bg=pal["entry_bg"], fg=pal["text"], insertbackground=pal["text"], relief="flat", bd=5, width=16).pack(anchor="w", pady=(0, 8))
+
+                  g = tk.Frame(c, bg=pal["card"])
+                  g.pack(fill="x")
+                  tk.Label(g, text="Button Shape:", bg=pal["card"], fg=pal["text"]).grid(row=0, column=0, sticky="w", pady=4)
+                  ttk.Combobox(g, textvariable=vars_map["button_shape"], values=["rounded", "pill", "square"], state="readonly", width=16).grid(row=0, column=1, padx=10, sticky="w")
+                  tk.Label(g, text="Wallpaper:", bg=pal["card"], fg=pal["text"]).grid(row=1, column=0, sticky="w", pady=4)
+                  ttk.Combobox(g, textvariable=vars_map["wallpaper_style"], values=list(WALLPAPERS.keys()), state="readonly", width=16).grid(row=1, column=1, padx=10, sticky="w")
+                  tk.Label(g, text="Font Scale:", bg=pal["card"], fg=pal["text"]).grid(row=2, column=0, sticky="w", pady=4)
+                  ttk.Combobox(g, textvariable=vars_map["font_scale"], values=["normal", "large"], state="readonly", width=16).grid(row=2, column=1, padx=10, sticky="w")
+                  tk.Label(g, text="Corner Radius:", bg=pal["card"], fg=pal["text"]).grid(row=3, column=0, sticky="w", pady=4)
+                  tk.Scale(g, from_=0, to=20, orient="horizontal", variable=vars_map["corner_radius"], bg=pal["card"], fg=pal["text"], highlightthickness=0, length=200).grid(row=3, column=1, padx=10, sticky="w")
+
+              elif name == "Mouse & Camera":
+                  c = card(content)
+                  tk.Label(c, text="3D Camera Sensitivity", bg=pal["card"], fg=pal["text"], font=("Sans", 9, "bold")).pack(anchor="w")
+                  tk.Scale(c, from_=0.2, to=3.0, resolution=0.05, orient="horizontal", variable=vars_map["sensitivity"], bg=pal["card"], fg=pal["text"], highlightthickness=0).pack(fill="x", pady=(0, 10))
+                  tk.Label(c, text="Mouse Smoothing", bg=pal["card"], fg=pal["text"], font=("Sans", 9, "bold")).pack(anchor="w")
+                  tk.Scale(c, from_=0.0, to=0.8, resolution=0.05, orient="horizontal", variable=vars_map["smoothing"], bg=pal["card"], fg=pal["text"], highlightthickness=0).pack(fill="x", pady=(0, 10))
+                  tk.Label(c, text="Anti-Spin Spike Guard (Max Delta)", bg=pal["card"], fg=pal["text"], font=("Sans", 9, "bold")).pack(anchor="w")
+                  tk.Scale(c, from_=40, to=300, resolution=10, orient="horizontal", variable=vars_map["max_delta"], bg=pal["card"], fg=pal["text"], highlightthickness=0).pack(fill="x", pady=(0, 8))
+                  tk.Label(c, text="Tip: Press F8 anytime to toggle 3D Camera Lock in Minecraft. Drag any window edge or use Alt + Right-Drag to resize (even out of fullscreen/maximized).", font=("Sans", 8), bg=pal["card"], fg=pal["muted"], wraplength=520, justify="left").pack(anchor="w")
+
+              elif name == "Mobile Mode":
+                  c = card(content)
+                  tk.Checkbutton(c, text="Enable Mobile Mode (shows mini top-right Cursor toggle button)", variable=vars_map["mobile_mode"], bg=pal["card"], fg=pal["text"], selectcolor=pal["bg"], font=("Sans", 10, "bold"), activebackground=pal["card"], activeforeground=pal["text"]).pack(anchor="w")
+                  tk.Label(c, text="When active, a tiny pill button stays in the top-right corner:\n• First press hides the mouse cursor (like mobile touch mode)\n• Press again to make the mouse cursor reappear instantly", font=("Sans", 9), bg=pal["card"], fg=pal["muted"], justify="left").pack(anchor="w", pady=(8, 0))
+
+              elif name == "Apps":
+                  c = card(content)
+                  tk.Label(c, text="Keep or remove optional apps from your desktop (DiveOS Terminal is locked).", font=("Sans", 9), bg=pal["card"], fg=pal["muted"]).pack(anchor="w", pady=(0, 8))
+                  for app in APP_CATALOG:
+                      lbl = f"{app['name']} — {app['desc']}" + ("  (Required)" if app["locked"] else "")
+                      tk.Checkbutton(c, text=lbl, variable=vars_map["app_vars"][app["id"]], state="disabled" if app["locked"] else "normal", bg=pal["card"], fg=pal["text"], disabledforeground=pal["muted"], selectcolor=pal["bg"], activebackground=pal["card"], activeforeground=pal["text"]).pack(anchor="w", pady=3)
+
+              elif name == "Security":
+                  auth = load_auth()
+                  c = card(content)
+                  pw_state = "Enabled" if auth.get("password_enabled") else "Disabled (auto-login)"
+                  tk.Label(c, text=f"Boot Login Password: {pw_state}", font=("Sans", 10, "bold"), bg=pal["card"], fg=pal["success"] if auth.get("password_enabled") else pal["muted"]).pack(anchor="w", pady=(0, 8))
+                  p1 = tk.StringVar()
+                  p2 = tk.StringVar()
+                  tk.Label(c, text="New Password:", bg=pal["card"], fg=pal["muted"]).pack(anchor="w")
+                  tk.Entry(c, textvariable=p1, show="•", bg=pal["entry_bg"], fg=pal["text"], insertbackground=pal["text"], relief="flat", bd=5).pack(fill="x", pady=(2, 6))
+                  tk.Label(c, text="Confirm New Password:", bg=pal["card"], fg=pal["muted"]).pack(anchor="w")
+                  tk.Entry(c, textvariable=p2, show="•", bg=pal["entry_bg"], fg=pal["text"], insertbackground=pal["text"], relief="flat", bd=5).pack(fill="x", pady=(2, 10))
+
+                  def do_set_pw():
+                      if not p1.get() or p1.get() != p2.get():
+                          messagebox.showerror("DiveOS Security", "Passwords must match and cannot be empty.")
+                          return
+                      set_password(p1.get())
+                      render_tab("Security")
+
+                  def do_clear_pw():
+                      clear_password()
+                      render_tab("Security")
+
+                  brow = tk.Frame(c, bg=pal["card"])
+                  brow.pack(fill="x")
+                  tk.Button(brow, text="Set / Update Password", command=do_set_pw, bg=pal["accent"], fg="#ffffff", relief="flat", bd=0, padx=12, pady=6, cursor="hand2").pack(side="left", padx=(0, 8))
+                  tk.Button(brow, text="Remove Password", command=do_clear_pw, bg=pal["card_alt"], fg=pal["text"], relief="flat", bd=0, padx=12, pady=6, cursor="hand2").pack(side="left", padx=(0, 8))
+                  tk.Button(brow, text="Lock Screen Now", command=lambda: subprocess.Popen(["/usr/local/bin/diveos-lockscreen", "--force"]), bg=pal["card_alt"], fg=pal["text"], relief="flat", bd=0, padx=12, pady=6, cursor="hand2").pack(side="left")
+
+                  c2 = card(content)
+                  tk.Label(c2, text="First-Boot Personalization Wizard", font=("Sans", 10, "bold"), bg=pal["card"], fg=pal["text"]).pack(anchor="w")
+                  tk.Label(c2, text="Want to run the initial personalization setup again?", font=("Sans", 8), bg=pal["card"], fg=pal["muted"]).pack(anchor="w", pady=(2, 8))
+                  def rerun_oobe():
+                      reset_oobe()
+                      subprocess.Popen(["/usr/local/bin/diveos-oobe", "--force"])
+                  tk.Button(c2, text="Launch Personalization Wizard", command=rerun_oobe, bg=pal["card_alt"], fg=pal["text"], relief="flat", bd=0, padx=12, pady=6, cursor="hand2").pack(anchor="w")
+
+          for t in ("Performance", "Animations", "Appearance", "Mouse & Camera", "Mobile Mode", "Apps", "Security"):
+              b = tk.Button(sidebar, text=t, command=lambda x=t: render_tab(x), anchor="w", bg=pal["sidebar"], fg=pal["text"], activebackground=pal["card_alt"], activeforeground=pal["text"], relief="flat", bd=0, padx=16, pady=9, font=("Sans", 9), cursor="hand2")
+              b.pack(fill="x", padx=8, pady=2)
+              nav_buttons[t] = b
+
+          render_tab("Performance")
+          root.mainloop()
+          EOF_SETTINGS
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-settings
+
+          # 13. Clean Windows 11 / macOS-style Task Manager (CPU/RAM cards, live graph, End Task)
+          cat << 'EOF_TASKMGR' > diveos-stage/config/includes.chroot/usr/local/bin/diveos-taskmgr
+          #!/usr/bin/env python3
+          import subprocess, sys, time, tkinter as tk
+          from tkinter import messagebox, ttk
+          import psutil
+          sys.path.insert(0, "/usr/local/lib/diveos")
+          from diveos_core import PERF_PRESETS, load_cfg, palette
+
+          cfg = load_cfg()
+          pal = palette(cfg)
+          poll_ms = PERF_PRESETS.get(cfg.get("perf_mode", "balanced"), PERF_PRESETS["balanced"])["poll_ms"]
+
+          root = tk.Tk()
+          root.title("DiveOS Task Manager")
+          sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+          win_w, win_h = min(780, max(600, sw - 40)), min(520, max(420, sh - 60))
+          root.geometry(f"{win_w}x{win_h}+{(sw - win_w)//2}+{(sh - win_h)//2}")
+          root.configure(bg=pal["bg"])
+
+          style = ttk.Style()
+          style.theme_use("clam")
+          style.configure("Treeview", background=pal["card"], fieldbackground=pal["card"], foreground=pal["text"], rowheight=26, borderwidth=0)
+          style.configure("Treeview.Heading", background=pal["sidebar"], foreground=pal["text"], relief="flat", font=("Sans", 9, "bold"))
+          style.map("Treeview", background=[("selected", pal["accent"])], foreground=[("selected", "#ffffff")])
+
+          top = tk.Frame(root, bg=pal["bg"], padx=16, pady=12)
+          top.pack(fill="x")
+
+          def make_kpi(parent, title):
+              f = tk.Frame(parent, bg=pal["card"], highlightbackground=pal["border"], highlightthickness=1, padx=14, pady=10)
+              f.pack(side="left", fill="both", expand=True, padx=4)
+              tk.Label(f, text=title, font=("Sans", 8, "bold"), bg=pal["card"], fg=pal["muted"]).pack(anchor="w")
+              val = tk.Label(f, text="--", font=("Sans", 15, "bold"), bg=pal["card"], fg=pal["text"])
+              val.pack(anchor="w", pady=(2, 0))
+              sub = tk.Label(f, text="", font=("Sans", 8), bg=pal["card"], fg=pal["muted"])
+              sub.pack(anchor="w")
+              return val, sub
+
+          cpu_v, cpu_s = make_kpi(top, "CPU USAGE")
+          mem_v, mem_s = make_kpi(top, "MEMORY (MIN 2 GB)")
+          proc_v, proc_s = make_kpi(top, "PROCESSES / UPTIME")
+
+          graph_wrap = tk.Frame(root, bg=pal["card"], highlightbackground=pal["border"], highlightthickness=1)
+          graph_wrap.pack(fill="x", padx=20, pady=(0, 10))
+          graph = tk.Canvas(graph_wrap, height=78, bg=pal["card"], highlightthickness=0)
+          graph.pack(fill="x", padx=8, pady=6)
+          cpu_hist, mem_hist = [0.0] * 45, [0.0] * 45
+
+          search_row = tk.Frame(root, bg=pal["bg"], padx=20)
+          search_row.pack(fill="x", pady=(0, 6))
+          tk.Label(search_row, text="Filter:", bg=pal["bg"], fg=pal["muted"], font=("Sans", 9)).pack(side="left")
+          q_var = tk.StringVar()
+          tk.Entry(search_row, textvariable=q_var, bg=pal["entry_bg"], fg=pal["text"], insertbackground=pal["text"], relief="flat", bd=5, width=28).pack(side="left", padx=8)
+          tk.Button(search_row, text="Open Settings", command=lambda: subprocess.Popen(["/usr/local/bin/diveos-settings"]), bg=pal["card_alt"], fg=pal["text"], relief="flat", bd=0, padx=10, pady=4, cursor="hand2").pack(side="right")
+
+          cols = ("name", "pid", "cpu", "mem", "status")
+          table_frame = tk.Frame(root, bg=pal["bg"], padx=20)
+          table_frame.pack(fill="both", expand=True)
+          tree = ttk.Treeview(table_frame, columns=cols, show="headings")
+          for cid, title, w in (("name", "App / Process", 250), ("pid", "PID", 75), ("cpu", "CPU %", 85), ("mem", "Memory (MB)", 110), ("status", "Status", 110)):
+              tree.heading(cid, text=title)
+              tree.column(cid, width=w, anchor="w" if cid == "name" else "center")
+          sb = ttk.Scrollbar(table_frame, orient="vertical", command=tree.yview)
+          tree.configure(yscrollcommand=sb.set)
+          tree.pack(side="left", fill="both", expand=True)
+          sb.pack(side="right", fill="y")
+
+          footer = tk.Frame(root, bg=pal["sidebar"], padx=20, pady=10, highlightbackground=pal["border"], highlightthickness=1)
+          footer.pack(fill="x", side="bottom")
+
+          def end_task():
+              sel = tree.selection()
+              if not sel:
+                  return
+              vals = tree.item(sel[0], "values")
+              pid, name = int(vals[1]), vals[0]
+              if pid <= 10:
+                  messagebox.showwarning("Task Manager", "Core system process cannot be ended.")
+                  return
+              if messagebox.askyesno("End Task", f"Terminate '{name}' (PID {pid})?"):
+                  try:
+                      psutil.Process(pid).terminate()
+                  except Exception as ex:
+                      messagebox.showerror("Task Manager", str(ex))
+
+          tk.Button(footer, text="End Task", command=end_task, bg=pal["danger"], fg="#ffffff", relief="flat", bd=0, padx=16, pady=6, font=("Sans", 9, "bold"), cursor="hand2").pack(side="right")
+          tk.Button(footer, text="Refresh", command=lambda: refresh(once=True), bg=pal["card_alt"], fg=pal["text"], relief="flat", bd=0, padx=14, pady=6, cursor="hand2").pack(side="right", padx=(0, 8))
+          tk.Label(footer, text=f"Refresh: {poll_ms/1000:.1f}s ({cfg.get('perf_mode','balanced')})", bg=pal["sidebar"], fg=pal["muted"], font=("Sans", 8)).pack(side="left")
+
+          def draw_graph():
+              graph.delete("all")
+              w = max(200, graph.winfo_width())
+              h = 70
+              for frac in (0.25, 0.5, 0.75):
+                  y = h - frac * h
+                  graph.create_line(0, y, w, y, fill=pal["border"], dash=(2, 4))
+              step = w / max(1, len(cpu_hist) - 1)
+              c_pts, m_pts = [], []
+              for i, (cp, mp) in enumerate(zip(cpu_hist, mem_hist)):
+                  x = i * step
+                  c_pts.extend([x, h - (min(100, cp) / 100.0) * (h - 4) - 2])
+                  m_pts.extend([x, h - (min(100, mp) / 100.0) * (h - 4) - 2])
+              graph.create_line(*m_pts, fill=pal["success"], width=2)
+              graph.create_line(*c_pts, fill=pal["accent"], width=2)
+              graph.create_text(8, 8, anchor="nw", text="CPU (accent)   RAM (green)", fill=pal["muted"], font=("Sans", 8))
+
+          psutil.cpu_percent(interval=None)
+          def refresh(once=False):
+              cpu = psutil.cpu_percent(interval=None)
+              vm = psutil.virtual_memory()
+              cpu_hist.append(cpu)
+              cpu_hist.pop(0)
+              mem_hist.append(vm.percent)
+              mem_hist.pop(0)
+
+              cpu_v.configure(text=f"{cpu:.1f}%")
+              cpu_s.configure(text=f"{psutil.cpu_count()} logical cores")
+              mem_v.configure(text=f"{vm.used/(1024**3):.2f} / {vm.total/(1024**3):.2f} GB")
+              mem_s.configure(text=f"{vm.percent:.0f}% used • ZRAM active", fg=pal["success"] if vm.percent < 85 else pal["warn"])
+              uptime_min = int((time.time() - psutil.boot_time()) // 60)
+              proc_s.configure(text=f"Uptime: {uptime_min // 60}h {uptime_min % 60}m")
+
+              q = q_var.get().strip().lower()
+              rows = []
+              for p in psutil.process_iter(["pid", "name", "cpu_percent", "memory_info", "status"]):
+                  try:
+                      info = p.info
+                      nm = info["name"] or "?"
+                      if q and q not in nm.lower() and q not in str(info["pid"]):
+                          continue
+                      mb = (info["memory_info"].rss / (1024 ** 2)) if info["memory_info"] else 0.0
+                      rows.append((nm, info["pid"], info["cpu_percent"] or 0.0, mb, info["status"] or ""))
+                  except (psutil.NoSuchProcess, psutil.AccessDenied):
+                      continue
+
+              proc_v.configure(text=str(len(rows)))
+              rows.sort(key=lambda r: (r[3], r[2]), reverse=True)
+              selected_pid = tree.item(tree.selection()[0], "values")[1] if tree.selection() else None
+              tree.delete(*tree.get_children())
+              for r in rows[:80]:
+                  iid = tree.insert("", "end", values=(r[0], r[1], f"{r[2]:.1f}", f"{r[3]:.1f}", r[4]))
+                  if selected_pid and str(r[1]) == str(selected_pid):
+                      tree.selection_set(iid)
+              draw_graph()
+              if not once:
+                  root.after(poll_ms, refresh)
+
+          refresh()
+          root.mainloop()
+          EOF_TASKMGR
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveos-taskmgr
+
+          # 14. DiveShield Antivirus on-demand wrapper (no idle background daemon)
+          cat << 'EOF_SHIELD' > diveos-stage/config/includes.chroot/usr/local/bin/diveshield
           #!/usr/bin/env bash
           TARGET="${1:-$HOME}"
-          if ! ls /var/lib/clamav/*.c[lv]d >/dev/null 2>&1; then
-            echo "[DiveShield 6.0] Downloading virus definitions (first run)..."
-            sudo freshclam
-          fi
-          echo "[DiveShield 6.0] Scanning $TARGET ..."
-          clamscan -r "$TARGET"
-          echo
-          read -p "Press Enter to close..."
-          EOF
-          chmod +x $B/usr/local/bin/diveshield-scan
+          xfce4-terminal -T "DiveShield Antivirus" -e "bash -c 'echo \"[DiveShield 6.1] On-demand scan of $TARGET...\"; clamscan -r \"$TARGET\"; echo; read -p \"Press Enter to close...\"'"
+          EOF_SHIELD
+          chmod +x diveos-stage/config/includes.chroot/usr/local/bin/diveshield
 
-          cat << 'EOF' > $B/usr/local/bin/diveshield
-          #!/usr/bin/env bash
-          exec xfce4-terminal -T "DiveShield Antivirus" -e "/usr/local/bin/diveshield-scan '${1:-$HOME}'"
-          EOF
-          chmod +x $B/usr/local/bin/diveshield
+          # 15. Openbox rc.xml (Windows/Mac dragging, full edge/corner resizing, Aero snap, Super+F11, F8, Super+L)
+          cat << 'EOF_RCXML' > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/rc.xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <openbox_config xmlns="http://openbox.org/3.4/rc">
+            <resistance>
+              <strength>12</strength>
+              <screen_edge_strength>20</screen_edge_strength>
+            </resistance>
+            <focus>
+              <focusNew>yes</focusNew>
+              <followMouse>no</followMouse>
+              <focusLast>yes</focusLast>
+              <underMouse>no</underMouse>
+              <focusDelay>100</focusDelay>
+              <raiseOnFocus>no</raiseOnFocus>
+            </focus>
+            <placement>
+              <policy>Smart</policy>
+              <center>yes</center>
+            </placement>
+            <theme>
+              <name>DiveOS-Modern</name>
+              <titleLayout>NLIMC</titleLayout>
+              <keepBorder>yes</keepBorder>
+              <animateIconify>no</animateIconify>
+              <font place="ActiveWindow"><name>Sans</name><size>10</size><weight>bold</weight><slant>normal</slant></font>
+              <font place="InactiveWindow"><name>Sans</name><size>10</size><weight>normal</weight><slant>normal</slant></font>
+              <font place="MenuHeader"><name>Sans</name><size>10</size><weight>bold</weight><slant>normal</slant></font>
+              <font place="MenuItem"><name>Sans</name><size>10</size><weight>normal</weight><slant>normal</slant></font>
+            </theme>
+            <desktops>
+              <number>1</number>
+              <firstdesk>1</firstdesk>
+              <popupTime>0</popupTime>
+            </desktops>
+            <resize>
+              <drawContents>yes</drawContents>
+              <popupShow>Nonpixel</popupShow>
+              <popupPosition>Center</popupPosition>
+            </resize>
+            <margins>
+              <top>0</top>
+              <bottom>0</bottom>
+              <left>0</left>
+              <right>0</right>
+            </margins>
+            <keyboard>
+              <chainQuitKey>C-g</chainQuitKey>
+              <keybind key="C-A-t"><action name="Execute"><command>xfce4-terminal</command></action></keybind>
+              <keybind key="A-F4"><action name="Close"/></keybind>
+              <keybind key="A-Tab"><action name="NextWindow"/></keybind>
+              <keybind key="F8"><action name="Execute"><command>sudo env DIVEOS_HOME=/home/user /usr/local/bin/diveos-mouse-engine --toggle-lock</command></action></keybind>
+              <keybind key="W-l"><action name="Execute"><command>/usr/local/bin/diveos-lockscreen --force</command></action></keybind>
+              <keybind key="W-F11"><action name="ToggleFullscreen"/></keybind>
+              <keybind key="W-Up"><action name="ToggleMaximize"/></keybind>
+              <keybind key="W-Down"><action name="Unmaximize"/></keybind>
+              <keybind key="W-Left">
+                <action name="Unmaximize"/>
+                <action name="MoveResizeTo"><x>0</x><y>0</y><width>50%</width><height>95%</height></action>
+              </keybind>
+              <keybind key="W-Right">
+                <action name="Unmaximize"/>
+                <action name="MoveResizeTo"><x>50%</x><y>0</y><width>50%</width><height>95%</height></action>
+              </keybind>
+              <keybind key="C-S-Escape"><action name="Execute"><command>/usr/local/bin/diveos-taskmgr</command></action></keybind>
+            </keyboard>
+            <mouse>
+              <dragThreshold>4</dragThreshold>
+              <doubleClickTime>250</doubleClickTime>
+              <screenEdgeWarpTime>0</screenEdgeWarpTime>
+              <context name="Frame">
+                <mousebind button="A-Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+                <mousebind button="A-Left" action="Drag"><action name="Unmaximize"/><action name="Move"/></mousebind>
+                <mousebind button="A-Right" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+                <mousebind button="A-Right" action="Drag"><action name="Unmaximize"/><action name="Resize"/></mousebind>
+              </context>
+              <context name="Titlebar">
+                <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+                <mousebind button="Left" action="Drag"><action name="Unmaximize"/><action name="Move"/></mousebind>
+                <mousebind button="Left" action="DoubleClick"><action name="ToggleMaximize"/></mousebind>
+                <mousebind button="Right" action="Press"><action name="ShowMenu"><menu>client-menu</menu></action></mousebind>
+              </context>
+              <context name="Top Right Bottom Left TLCorner TRCorner BRCorner BLCorner">
+                <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+                <mousebind button="Left" action="Drag"><action name="Unmaximize"/><action name="Resize"/></mousebind>
+              </context>
+              <context name="Iconify">
+                <mousebind button="Left" action="Click"><action name="Iconify"/></mousebind>
+              </context>
+              <context name="Maximize">
+                <mousebind button="Left" action="Click"><action name="ToggleMaximize"/></mousebind>
+              </context>
+              <context name="Close">
+                <mousebind button="Left" action="Click"><action name="Close"/></mousebind>
+              </context>
+              <context name="Client">
+                <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+              </context>
+              <context name="Desktop">
+                <mousebind button="Right" action="Press"><action name="ShowMenu"><menu>root-menu</menu></action></mousebind>
+              </context>
+            </mouse>
+          </openbox_config>
+          EOF_RCXML
 
-          # 6. Compositor launcher: GPU backend when real 3D acceleration exists, light backend otherwise
-          cat << 'EOF' > $B/usr/local/bin/diveos-compositor
-          #!/usr/bin/env bash
-          INFO="$(glxinfo 2>/dev/null)"
-          if echo "$INFO" | grep -q "direct rendering: Yes" && ! echo "$INFO" | grep -qiE "llvmpipe|softpipe"; then
-            BACKEND=glx
-          else
-            BACKEND=xrender
-          fi
-          exec picom --config "$HOME/.config/picom/picom.conf" --backend "$BACKEND"
-          EOF
-          chmod +x $B/usr/local/bin/diveos-compositor
+          # 16. Openbox Root Menu
+          cat << 'EOF_MENU' > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/menu.xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <openbox_menu xmlns="http://openbox.org/3.4/menu">
+            <menu id="root-menu" label="DiveOS 6.1">
+              <item label="DiveOS Terminal"><action name="Execute"><command>xfce4-terminal</command></action></item>
+              <item label="File Manager"><action name="Execute"><command>pcmanfm</command></action></item>
+              <item label="Firefox Browser"><action name="Execute"><command>firefox-esr</command></action></item>
+              <item label="Prism Launcher"><action name="Execute"><command>/usr/local/bin/prismlauncher</command></action></item>
+              <separator/>
+              <item label="DiveOS Settings"><action name="Execute"><command>/usr/local/bin/diveos-settings</command></action></item>
+              <item label="Task Manager"><action name="Execute"><command>/usr/local/bin/diveos-taskmgr</command></action></item>
+              <item label="DiveShield Antivirus"><action name="Execute"><command>/usr/local/bin/diveshield</command></action></item>
+              <separator/>
+              <item label="Lock Screen"><action name="Execute"><command>/usr/local/bin/diveos-lockscreen --force</command></action></item>
+              <item label="Reconfigure Desktop"><action name="Reconfigure"/></item>
+              <item label="Power Off"><action name="Execute"><command>sudo poweroff</command></action></item>
+            </menu>
+          </openbox_menu>
+          EOF_MENU
 
-          cat << 'EOF' > $B/etc/skel/.config/picom/picom.conf
-          # DiveOS compositor: soft shadows, smooth fades, rounded corners
-          shadow = true;
-          shadow-radius = 14;
-          shadow-opacity = 0.32;
-          shadow-offset-x = -10;
-          shadow-offset-y = -8;
-          shadow-exclude = [
-            "window_type = 'dock'",
-            "window_type = 'desktop'",
-            "class_g = 'Plank'",
-            "_GTK_FRAME_EXTENTS@:c"
-          ];
-
-          fading = true;
-          fade-in-step = 0.08;
-          fade-out-step = 0.08;
-          fade-delta = 8;
-
-          corner-radius = 10;
-          rounded-corners-exclude = [
-            "window_type = 'dock'",
-            "window_type = 'desktop'",
-            "class_g = 'Plank'",
-            "class_g = 'Tint2'"
-          ];
-
-          vsync = true;
-          unredir-if-possible = true;
-          detect-rounded-corners = true;
-          detect-client-opacity = true;
-          use-damage = true;
-
-          wintypes:
-          {
-            tooltip = { fade = true; shadow = true; opacity = 0.96; focus = true; };
-            dock = { shadow = false; };
-            dnd = { shadow = false; };
-          };
-          EOF
-
-          # 7. Theme: GTK3 + GTK2 (dark Arc, Papirus icons, Noto Sans)
-          cat << 'EOF' > $B/etc/skel/.config/gtk-3.0/settings.ini
-          [Settings]
-          gtk-theme-name=Arc-Dark
-          gtk-icon-theme-name=Papirus-Dark
-          gtk-font-name=Noto Sans 10
-          gtk-application-prefer-dark-theme=1
-          gtk-enable-animations=true
-          EOF
-
-          cat << 'EOF' > $B/etc/skel/.gtkrc-2.0
-          gtk-theme-name="Arc-Dark"
-          gtk-icon-theme-name="Papirus-Dark"
-          gtk-font-name="Noto Sans 10"
-          EOF
-
-          # 8. Top bar (tint2): clean, translucent, one accent of selection
-          cat << 'EOF' > $B/etc/skel/.config/tint2/tint2rc
-          # Background 1: panel
+          # 17. Clean dark tint2 bottom taskbar
+          cat << 'EOF_TINT2' > diveos-stage/config/includes.chroot/etc/skel/.config/tint2/tint2rc
           rounded = 0
-          border_width = 0
-          border_sides = TBLR
-          background_color = #0b1220 82
-          border_color = #000000 0
-          background_color_hover = #0b1220 82
-          border_color_hover = #000000 0
-          background_color_pressed = #0b1220 82
-          border_color_pressed = #000000 0
+          background_color = #171a21 95
+          border_width = 1
+          border_sides = T
+          border_color = #303644 100
 
-          # Background 2: active task
-          rounded = 8
+          rounded = 6
+          background_color = #2563eb 100
           border_width = 0
-          border_sides = TBLR
-          background_color = #ffffff 20
-          border_color = #000000 0
-          background_color_hover = #ffffff 28
-          border_color_hover = #000000 0
-          background_color_pressed = #ffffff 28
-          border_color_pressed = #000000 0
 
-          # Background 3: normal task
-          rounded = 8
+          rounded = 6
+          background_color = #262b36 100
           border_width = 0
-          border_sides = TBLR
-          background_color = #ffffff 0
-          border_color = #000000 0
-          background_color_hover = #ffffff 12
-          border_color_hover = #000000 0
-          background_color_pressed = #ffffff 20
-          border_color_pressed = #000000 0
 
-          panel_items = TSC
-          panel_size = 100% 30
-          panel_margin = 0 0
-          panel_padding = 10 3 10
+          panel_items = LTSC
+          panel_size = 100% 40
+          panel_position = bottom center horizontal
+          panel_layer = top
+          panel_dock = 0
           panel_background_id = 1
           wm_menu = 1
-          panel_dock = 0
-          panel_position = top center horizontal
-          panel_layer = top
-          panel_monitor = all
-          strut_policy = follow_size
-          autohide = 0
-          disable_transparency = 0
-          mouse_effects = 1
-          font_shadow = 0
-          mouse_hover_icon_asb = 100 0 12
-          mouse_pressed_icon_asb = 100 0 0
+
+          launcher_padding = 8 4 8
+          launcher_icon_size = 24
+          launcher_item_app = /usr/share/applications/xfce4-terminal.desktop
+          launcher_item_app = /usr/share/applications/pcmanfm.desktop
+          launcher_item_app = /usr/share/applications/firefox-esr.desktop
 
           taskbar_mode = single_desktop
-          taskbar_padding = 0 0 6
-          taskbar_background_id = 0
-          taskbar_active_background_id = 0
-          taskbar_name = 0
-
+          taskbar_padding = 6 4 6
           task_text = 1
           task_icon = 1
-          task_centered = 0
-          urgent_nb_of_blink = 6
-          task_maximum_size = 200 24
-          task_padding = 10 3 6
-          task_tooltip = 0
-          task_font = Noto Sans 10
-          task_font_color = #f1f5f9 85
-          task_active_font_color = #ffffff 100
-          task_urgent_font_color = #ffffff 100
-          task_background_id = 3
+          task_maximum_size = 180 34
+          task_font = Sans 9
+          task_font_color = #e5e7eb 100
           task_active_background_id = 2
-          task_urgent_background_id = 2
-          task_iconified_background_id = 3
+          task_background_id = 3
+          task_padding = 8 4 6
 
-          systray_padding = 6 3 6
-          systray_background_id = 0
-          systray_sort = ascending
-          systray_icon_size = 18
-          systray_icon_asb = 100 0 0
+          systray_padding = 6 2 6
+          systray_icon_size = 20
 
-          time1_format = %a %H:%M
-          time1_font = Noto Sans 10
-          clock_font_color = #f1f5f9 100
-          clock_padding = 8 0
-          clock_background_id = 0
-          clock_tooltip = %A %d %B %Y
+          time1_format = %H:%M
+          time2_format = %d %b
+          time1_font = Sans Bold 9
+          time2_font = Sans 7
+          clock_font_color = #f3f4f6 100
+          clock_padding = 10 2
+          EOF_TINT2
 
-          tooltip_show_timeout = 0.5
-          tooltip_hide_timeout = 0.1
-          EOF
+          # 18. Default DiveOS-Modern Openbox theme fallback before first apply-prefs
+          cat << 'EOF_THEME' > diveos-stage/config/includes.chroot/etc/skel/.themes/DiveOS-Modern/openbox-3/themerc
+          border.width: 4
+          padding.width: 8
+          padding.height: 6
+          window.handle.width: 6
+          window.active.title.bg: flat solid
+          window.active.title.bg.color: #1e222b
+          window.inactive.title.bg: flat solid
+          window.inactive.title.bg.color: #171a21
+          window.active.label.bg: parentrelative
+          window.active.label.text.color: #f3f4f6
+          window.inactive.label.bg: parentrelative
+          window.inactive.label.text.color: #9ca3af
+          window.active.border.color: #2563eb
+          window.inactive.border.color: #303644
+          EOF_THEME
 
-          # 9. Notifications (dunst) and desktop icons (pcmanfm)
-          cat << 'EOF' > $B/etc/skel/.config/dunst/dunstrc
-          [global]
-              width = 320
-              origin = top-right
-              offset = 16x44
-              font = Noto Sans 10
-              padding = 12
-              horizontal_padding = 14
-              frame_width = 0
-              corner_radius = 10
-              timeout = 4
-              icon_theme = Papirus-Dark
-
-          [urgency_low]
-              background = "#1e293b"
-              foreground = "#cbd5e1"
-
-          [urgency_normal]
-              background = "#1e293b"
-              foreground = "#f1f5f9"
-
-          [urgency_critical]
-              background = "#7f1d1d"
-              foreground = "#ffffff"
-              timeout = 0
-          EOF
-
-          cat << 'EOF' > $B/etc/skel/.config/pcmanfm/default/desktop-items-0.conf
-          [*]
-          wallpaper_mode=color
-          desktop_bg=#0b1220
-          desktop_fg=#e2e8f0
-          desktop_shadow=#000000
-          show_documents=0
-          show_trash=0
-          show_mounts=0
-          EOF
-
-          # 10. Audio: fixed buffers, no resampling, no idle exit (fixes crackle in VMs)
-          cat << 'EOF' > $B/etc/skel/.config/pulse/daemon.conf
-          default-sample-rate = 48000
-          alternate-sample-rate = 44100
-          avoid-resampling = yes
-          resample-method = speex-float-1
-          flat-volumes = no
-          exit-idle-time = -1
-          default-fragments = 4
-          default-fragment-size-msec = 20
-          EOF
-
-          # 11. LightDM auto-login & Openbox autostart
-          cat << 'EOF' > $B/etc/lightdm/lightdm.conf.d/50-diveos-autologin.conf
+          # 19. LightDM auto-login & Openbox autostart
+          cat << 'EOF_LIGHTDM' > diveos-stage/config/includes.chroot/etc/lightdm/lightdm.conf.d/50-diveos-autologin.conf
           [Seat:*]
           autologin-user=user
           autologin-user-timeout=0
           user-session=openbox
-          EOF
+          EOF_LIGHTDM
 
-          cat << 'EOF' > $B/etc/skel/.config/openbox/autostart
-          /usr/local/bin/diveos-compositor &
+          cat << 'EOF_AUTOSTART' > diveos-stage/config/includes.chroot/etc/skel/.config/openbox/autostart
+          /usr/local/bin/diveos-persist-init
           pcmanfm --desktop &
-          dunst &
+          sleep 0.6
+          /usr/local/bin/diveos-apply-prefs --startup
           tint2 &
           nm-applet &
-          plank &
-          spice-vdagent &
-          (pulseaudio --check || pulseaudio --start) &
-          sudo /usr/local/bin/diveos-mouse-engine &
-          /usr/local/bin/diveos-mc-mousefix --watch &
-          EOF
+          dunst &
+          pulseaudio --start &
+          sudo env DIVEOS_HOME="$HOME" /usr/local/bin/diveos-mouse-engine &
+          /usr/local/bin/diveos-boot-gate &
+          if python3 -c 'import json,os; p=os.path.expanduser("~/.config/diveos/settings.json"); d=json.load(open(p)) if os.path.exists(p) else {}; raise SystemExit(1 if "prism" in d.get("removed_apps",[]) else 0)'; then
+            /usr/local/bin/diveos-mc-mousefix --watch &
+          fi
+          EOF_AUTOSTART
+          chmod +x diveos-stage/config/includes.chroot/etc/skel/.config/openbox/autostart
 
-          # 12. Dock launchers
-          cat << 'EOF' > $B/etc/skel/.config/plank/dock1/launchers/firefox.dockitem
-          [PlankDockItemPreferences]
-          Launcher=file:///usr/share/applications/firefox-esr.desktop
-          EOF
-
-          cat << 'EOF' > $B/etc/skel/.config/plank/dock1/launchers/files.dockitem
-          [PlankDockItemPreferences]
-          Launcher=file:///usr/share/applications/pcmanfm.desktop
-          EOF
-
-          cat << 'EOF' > $B/etc/skel/.config/plank/dock1/launchers/terminal.dockitem
-          [PlankDockItemPreferences]
-          Launcher=file:///usr/share/applications/xfce4-terminal.desktop
-          EOF
-
-          cat << 'EOF' > $B/etc/skel/.config/plank/dock1/launchers/settings.dockitem
-          [PlankDockItemPreferences]
-          Launcher=file:///usr/share/applications/diveos-settings.desktop
-          EOF
-
-          # 13. App entries (menu/dock) and desktop shortcuts
-          cat << 'EOF' > $B/usr/share/applications/diveos-settings.desktop
-          [Desktop Entry]
-          Type=Application
-          Name=DiveOS Settings
-          Exec=/usr/local/bin/diveos-settings
-          Icon=preferences-system
-          Categories=Settings;
-          EOF
-
-          cat << 'EOF' > $B/etc/skel/Desktop/DiveOS-Settings.desktop
-          [Desktop Entry]
-          Type=Application
-          Name=DiveOS Settings
-          Exec=/usr/local/bin/diveos-settings
-          Icon=preferences-system
-          EOF
-
-          cat << 'EOF' > $B/etc/skel/Desktop/DiveShield.desktop
-          [Desktop Entry]
-          Type=Application
-          Name=DiveShield Antivirus
-          Exec=/usr/local/bin/diveshield
-          Icon=security-high
-          EOF
-
-          cat << 'EOF' > $B/etc/skel/Desktop/PrismLauncher.desktop
-          [Desktop Entry]
-          Type=Application
-          Name=Prism Launcher
-          Exec=/usr/local/bin/prismlauncher
-          Icon=applications-games
-          EOF
-
-          cat << 'EOF' > $B/etc/skel/Desktop/OnScreenKeyboard.desktop
-          [Desktop Entry]
-          Type=Application
-          Name=On-Screen Keyboard
-          Exec=onboard
-          Icon=input-keyboard
-          EOF
-          chmod +x $B/etc/skel/Desktop/*.desktop
-
-          # 14. Chroot hook: sudo, audio tuning, Openbox theme + F8 key, Prism Launcher
-          cat << 'EOF' > diveos-stage/config/hooks/live/010-diveos-setup.hook.chroot
+          # 20. Chroot hook: sudo, RAM optimizations, disable idle ClamAV, disable auto-unclutter, dynamic Prism Launcher fetch
+          cat << 'EOF_HOOK' > diveos-stage/config/hooks/live/010-diveos-setup.hook.chroot
           #!/bin/bash
           set -e
           echo "user ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/diveos-user
           chmod 0440 /etc/sudoers.d/diveos-user
 
-          # Audio: timer-based scheduling off (fixes crackle in VMs) and never suspend the sink
-          # (a suspended sink is why the first sound after a quiet moment comes late)
-          if [ -f /etc/pulse/default.pa ]; then
-            sed -i 's/^load-module module-udev-detect.*/load-module module-udev-detect tsched=0/' /etc/pulse/default.pa
-            sed -i 's/^load-module module-suspend-on-idle/#load-module module-suspend-on-idle/' /etc/pulse/default.pa
-          fi
+          # Low-RAM boot tuning: enable zramswap, keep ClamAV strictly on-demand
+          systemctl enable zramswap 2>/dev/null || true
+          systemctl disable clamav-daemon clamav-freshclam 2>/dev/null || true
+          echo "START_UNCLUTTER=false" > /etc/default/unclutter
 
-          # Performance: the ClamAV updater daemon is heavy in a live session. DiveShield updates on demand.
-          systemctl disable clamav-freshclam.service 2>/dev/null || true
-
-          # Openbox: Arc-Dark theme, readable fonts, F8 = 3D camera lock toggle
-          if [ -f /etc/xdg/openbox/rc.xml ]; then
-            RC=/etc/skel/.config/openbox/rc.xml
-            cp /etc/xdg/openbox/rc.xml "$RC"
-            sed -i 's|<name>Clearlooks</name>|<name>Arc-Dark</name>|' "$RC"
-            sed -i 's|<name>sans</name>|<name>Noto Sans</name>|g' "$RC"
-            sed -i 's|<size>8</size>|<size>10</size>|g' "$RC"
-            sed -i 's|</keyboard>|  <keybind key="F8"><action name="Execute"><command>/usr/local/bin/diveos-mouse-engine --toggle-lock</command></action></keybind>\n</keyboard>|' "$RC"
-          fi
-
-          wget -qO /tmp/prismlauncher.tar.gz "https://github.com/PrismLauncher/PrismLauncher/releases/download/9.2/PrismLauncher-Linux-x86_64-Portable-9.2.tar.gz" || true
-          if [ -f /tmp/prismlauncher.tar.gz ]; then
-            mkdir -p /opt/prismlauncher
-            tar -xzf /tmp/prismlauncher.tar.gz -C /opt/prismlauncher --strip-components=1 || true
-            ln -sf /opt/prismlauncher/PrismLauncher /usr/local/bin/prismlauncher
-            rm -f /tmp/prismlauncher.tar.gz
-          fi
-          EOF
+          # Fetch latest Prism Launcher Linux release dynamically (non-fatal if rate-limited)
+          python3 - << 'EOF_PY' || true
+          import json, os, subprocess, urllib.request
+          req = urllib.request.Request(
+              "https://api.github.com/repos/PrismLauncher/PrismLauncher/releases/latest",
+              headers={"User-Agent": "DiveOS-Builder"},
+          )
+          with urllib.request.urlopen(req, timeout=25) as r:
+              assets = json.load(r).get("assets", [])
+          portable = next((a["browser_download_url"] for a in assets if "Linux-x86_64-Portable" in a["name"] and a["name"].endswith(".tar.gz")), None)
+          appimg = next((a["browser_download_url"] for a in assets if a["name"].endswith("Linux-x86_64.AppImage")), None)
+          os.makedirs("/opt/prismlauncher", exist_ok=True)
+          if portable:
+              subprocess.run(["wget", "-qO", "/tmp/prism.tar.gz", portable], check=True)
+              subprocess.run(["tar", "-xzf", "/tmp/prism.tar.gz", "-C", "/opt/prismlauncher", "--strip-components=1"], check=True)
+              os.symlink("/opt/prismlauncher/PrismLauncher", "/usr/local/bin/prismlauncher")
+          elif appimg:
+              subprocess.run(["wget", "-qO", "/tmp/prism.AppImage", appimg], check=True)
+              os.chmod("/tmp/prism.AppImage", 0o755)
+              subprocess.run(["/tmp/prism.AppImage", "--appimage-extract"], cwd="/opt/prismlauncher", check=True)
+              os.symlink("/opt/prismlauncher/squashfs-root/AppRun", "/usr/local/bin/prismlauncher")
+          EOF_PY
+          rm -f /tmp/prism.tar.gz /tmp/prism.AppImage
+          EOF_HOOK
           chmod +x diveos-stage/config/hooks/live/010-diveos-setup.hook.chroot
 
-      - name: Build DiveOS 6.0 ISO
+      - name: Build DiveOS 6.1 ISO
         run: |
           cd diveos-stage
-          lb build
+          sudo lb build
 
-      - name: Name the ISO
-        run: |
-          ls -lh diveos-stage/*.iso
-          mv diveos-stage/*.iso DiveOS-6.0-amd64.iso
-
-      # archive: false uploads the single .iso as-is, so you download the .iso itself, not a .zip
-      - name: Upload DiveOS 6.0 ISO
+      - name: Upload DiveOS 6.1 ISO Artifact
         uses: actions/upload-artifact@v7
         with:
-          path: DiveOS-6.0-amd64.iso
-          archive: false
-          if-no-files-found: error
-
-      # Publishes the ISO to the repo's Releases page (direct .iso download).
-      # GitHub allows at most 2 GiB per release file. The ISO is also kept in the run's Artifacts above.
-      - name: Publish ISO to GitHub Releases
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get install -y curl jq
-          TAG="v6.0-build${GITHUB_RUN_NUMBER}"
-          API="https://api.github.com/repos/${GITHUB_REPOSITORY}"
-          RELEASE=$(curl -fsS -X POST "$API/releases" \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            -H "Content-Type: application/json" \
-            -d "{\"tag_name\":\"$TAG\",\"target_commitish\":\"$GITHUB_SHA\",\"name\":\"DiveOS 6.0 (build ${GITHUB_RUN_NUMBER})\",\"body\":\"Bootable DiveOS 6.0 ISO.\"}")
-          ID=$(echo "$RELEASE" | jq -r .id)
-          # --upload-file streams the ISO from disk (--data-binary tried to load it all into memory)
-          if ! curl -fsS -X POST "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${ID}/assets?name=DiveOS-6.0-amd64.iso" \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Content-Type: application/octet-stream" \
-            --upload-file DiveOS-6.0-amd64.iso; then
-            echo "Upload failed, removing the empty release"
-            curl -sS -X DELETE "$API/releases/${ID}" -H "Authorization: Bearer $GH_TOKEN" || true
-            curl -sS -X DELETE "$API/git/refs/tags/${TAG}" -H "Authorization: Bearer $GH_TOKEN" || true
-            exit 1
-          fi
+          name: DiveOS-6.1-amd64
+          path: diveos-stage/*.iso
+          compression-level: 0
