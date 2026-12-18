@@ -6,23 +6,40 @@ on:
 jobs:
   build-diveos:
     runs-on: ubuntu-latest
+    container:
+      image: debian:bookworm
+      options: --privileged
+    env:
+      DEBIAN_FRONTEND: noninteractive
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
       - name: Install live-build and ISO dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y live-build debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools
+          apt-get update
+          apt-get install -y live-build debootstrap debian-archive-keyring squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools dosfstools isolinux syslinux-common ca-certificates
 
       - name: Initialize live-build workspace
         run: |
+          rm -rf diveos-stage
           mkdir -p diveos-stage
           cd diveos-stage
           lb config \
+            --mode debian \
             --distribution bookworm \
             --architectures amd64 \
             --archive-areas "main contrib non-free non-free-firmware" \
+            --mirror-bootstrap http://deb.debian.org/debian/ \
+            --mirror-chroot http://deb.debian.org/debian/ \
+            --mirror-binary http://deb.debian.org/debian/ \
+            --mirror-chroot-security http://security.debian.org/ \
+            --mirror-binary-security http://security.debian.org/ \
+            --parent-mirror-bootstrap http://deb.debian.org/debian/ \
+            --parent-mirror-chroot http://deb.debian.org/debian/ \
+            --parent-mirror-binary http://deb.debian.org/debian/ \
+            --parent-mirror-chroot-security http://security.debian.org/ \
+            --parent-mirror-binary-security http://security.debian.org/ \
             --bootappend-live "boot=live components quiet splash username=user" \
             --iso-application "DiveOS 6.1" \
             --iso-volume "DIVEOS_6_1"
@@ -42,6 +59,7 @@ jobs:
           dunst
           libnotify-bin
           zram-tools
+          ca-certificates
           python3
           python3-tk
           python3-evdev
@@ -633,7 +651,6 @@ jobs:
 
           def toggle():
               if not state["hidden"]:
-                  # First press hides the mouse cursor globally
                   restore_cursor()
                   try:
                       state["proc"] = subprocess.Popen(
@@ -646,7 +663,6 @@ jobs:
                   state["hidden"] = True
                   btn.configure(text="Cursor: OFF", bg=pal["accent"], fg="#ffffff", activebackground=pal["accent_hover"])
               else:
-                  # Next press brings the mouse cursor back immediately
                   restore_cursor()
                   state["hidden"] = False
                   btn.configure(text="Cursor: ON", bg=pal["card"], fg=pal["text"], activebackground=pal["card_alt"])
@@ -698,7 +714,6 @@ jobs:
           cfg = load_cfg()
           pal = palette(cfg)
 
-          # 1. Wallpaper generation & PCManFM apply
           wp = generate_wallpaper(cfg.get("wallpaper_style", "Ocean"), WALLPAPER_PATH)
           if wp and os.path.exists(wp):
               subprocess.Popen(
@@ -707,7 +722,6 @@ jobs:
                   stderr=subprocess.DEVNULL,
               )
 
-          # 2. Update Openbox theme (clean Windows/Mac header + easy-grab resize border & bottom handle)
           theme_dir = os.path.join(HOME, ".themes", "DiveOS-Modern", "openbox-3")
           os.makedirs(theme_dir, exist_ok=True)
           active_bg = pal["card"]
@@ -780,7 +794,6 @@ jobs:
           with open(os.path.join(theme_dir, "themerc"), "w", encoding="utf-8") as f:
               f.write(themerc.strip() + "\n")
 
-          # 3. Update Openbox rc.xml drag/resize contents & iconify animation flags
           rc_path = os.path.join(HOME, ".config", "openbox", "rc.xml")
           if os.path.exists(rc_path):
               try:
@@ -795,7 +808,6 @@ jobs:
                   pass
           subprocess.run(["openbox", "--reconfigure"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-          # 4. Update Picom compositor based on Performance Mode & Animation toggles
           subprocess.run(["pkill", "-x", "picom"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
           use_picom = (
               cfg.get("perf_mode") != "ultralight"
@@ -833,7 +845,6 @@ jobs:
                   f.write(pconf.strip() + "\n")
               subprocess.Popen(["picom", "--config", picom_cfg, "-b"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-          # 5. Update Desktop icons respecting removed_apps (Terminal & Settings always stay)
           desktop_dir = os.path.join(HOME, "Desktop")
           os.makedirs(desktop_dir, exist_ok=True)
           removed = set(cfg.get("removed_apps", []))
@@ -860,11 +871,9 @@ jobs:
                   except Exception:
                       pass
 
-          # Stop mc mousefix watcher if Prism Launcher was removed
           if "prism" in removed:
               subprocess.run(["pkill", "-f", "diveos-mc-mousefix"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-          # 6. Mobile Mode mini top-right cursor button
           if cfg.get("mobile_mode", False):
               chk = subprocess.run(["pgrep", "-f", "diveos-mobile-cursor-btn"], stdout=subprocess.DEVNULL)
               if chk.returncode != 0:
@@ -900,7 +909,6 @@ jobs:
           root.geometry(f"{sw}x{sh}+0+0")
           root.configure(bg=pal["bg"])
 
-          # Backdrop wallpaper
           bg_label = None
           try:
               from PIL import Image, ImageTk
@@ -914,7 +922,6 @@ jobs:
           except Exception:
               pass
 
-          # Clock header
           clock_lbl = tk.Label(root, text="", font=("Sans", 44, "bold"), fg="#ffffff", bg=pal["bg"])
           date_lbl = tk.Label(root, text="", font=("Sans", 13), fg="#e5e7eb", bg=pal["bg"])
           clock_lbl.place(relx=0.5, rely=0.14, anchor="center")
@@ -927,7 +934,6 @@ jobs:
 
           tick()
 
-          # Glass-style center sign-in card
           card = tk.Frame(root, bg=pal["card"], highlightbackground=pal["border"], highlightthickness=1, padx=34, pady=28)
           card.place(relx=0.5, rely=0.55, anchor="center")
 
@@ -1911,12 +1917,10 @@ jobs:
           echo "user ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/diveos-user
           chmod 0440 /etc/sudoers.d/diveos-user
 
-          # Low-RAM boot tuning: enable zramswap, keep ClamAV strictly on-demand
           systemctl enable zramswap 2>/dev/null || true
           systemctl disable clamav-daemon clamav-freshclam 2>/dev/null || true
           echo "START_UNCLUTTER=false" > /etc/default/unclutter
 
-          # Fetch latest Prism Launcher Linux release dynamically (non-fatal if rate-limited)
           python3 - << 'EOF_PY' || true
           import json, os, subprocess, urllib.request
           req = urllib.request.Request(
@@ -1945,7 +1949,7 @@ jobs:
       - name: Build DiveOS 6.1 ISO
         run: |
           cd diveos-stage
-          sudo lb build
+          lb build
 
       - name: Upload DiveOS 6.1 ISO Artifact
         uses: actions/upload-artifact@v7
